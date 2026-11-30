@@ -4,7 +4,8 @@
 
     Builds the live back name + number and the front number in every print file of a
     folder that came out of the Text Remover, with no dialog per file, then saves each
-    file as .ai next to its PDF.
+    file as .ai next to its PDF. When the web page planned them, it also puts separated
+    logos on a "Logos" layer and adds the 2 x 2 in reference swatch ("Color reference" layer).
 
     The settings and positions for every file were worked out on the web page and are
     stored in _live_text_manifest.json (same folder as this script in the download).
@@ -145,6 +146,35 @@
         for (var nf = 0; nf < need.length; nf++) {
             try { app.textFonts.getByName(need[nf]); }
             catch (e) { throw new Error("Font \"" + need[nf] + "\" is not installed on this computer."); }
+        }
+
+        // ---------------------------------------------------------------- logos (separated on the web page)
+        // The page already moved each logo out of its panel and clip group and drew it last, so
+        // the logos are the topmost items of the artwork layer. Check each one is where the page
+        // says it is, then move them all to their own "Logos" layer above the artwork.
+        var artLayer = doc.layers[0];
+        if (result.logos && result.logos.count) moveLogos(artLayer, result.logos);
+        try { doc.activeLayer = artLayer; } catch (e) {}
+
+        function moveLogos(layer, L) {
+            var n = L.count, items = [], k;
+            if (layer.pageItems.length < n) { warnings.push("couldn't find the separated logos; they stay at the top of the artwork layer."); return; }
+            for (k = 0; k < n; k++) items.push(layer.pageItems[k]);          // [0] = topmost = drawn last
+            for (k = 0; k < n; k++) {
+                var b = L.boxes[n - 1 - k], gb = items[k].geometricBounds;     // [left, top, right, bottom]
+                var x = (gb[0] - AB[0]) / PT_PER_IN, y = (AB[1] - gb[1]) / PT_PER_IN;
+                var w = (gb[2] - gb[0]) / PT_PER_IN, h = (gb[1] - gb[3]) / PT_PER_IN;
+                if (Math.abs(x - b[0]) > 0.25 || Math.abs(y - b[1]) > 0.25 || Math.abs(w - b[2]) > 0.25 || Math.abs(h - b[3]) > 0.25) {
+                    warnings.push("logo " + (n - k) + " wasn't where the web page expected (" + round(x, 2) + ", " + round(y, 2) + " in); logos stay at the top of the artwork layer.");
+                    log("logos: item " + k + " at " + round(x, 2) + "," + round(y, 2) + " " + round(w, 2) + "x" + round(h, 2) + ", expected " + b.join(","));
+                    return;
+                }
+            }
+            var lg = doc.layers.add();
+            lg.name = "Logos";
+            try { lg.move(layer, ElementPlacement.PLACEBEFORE); } catch (e) {}
+            for (k = 0; k < n; k++) items[k].move(lg, ElementPlacement.PLACEATEND); // keeps their stacking order
+            log("logos: moved " + n + " to the Logos layer");
         }
 
         // ---------------------------------------------------------------- colors (v12)
@@ -429,6 +459,41 @@
             }
             app.redraw();
         }
+
+        // ---------------------------------------------------------------- reference swatch
+        // Like SG swatch example.ai: the swatch name in Myriad Pro Regular (K 100), centred
+        // just above a 2 x 2 in square in the most-used swatch, in the empty spot the web page
+        // picked. Own layer, on top.
+        if (result.ref) placeRef(result.ref);
+        function placeRef(R) {
+            var col = null;
+            try {
+                if (R.swatch.kind === "swatch") col = doc.swatches.getByName(R.swatch.name).color;
+                else if (R.swatch.kind === "lib") col = specToColor({ kind: "lib", name: R.swatch.name });
+                else col = libSpotColor({ name: R.swatch.name, v: R.swatch.v });
+            } catch (e) { warnings.push("reference swatch: " + e.message + " The square was not added."); return; }
+            var lay = doc.layers.add();
+            lay.name = "Color reference";
+            var S = R.size * PT_PER_IN, left = AB[0] + R.x * PT_PER_IN, top = AB[1] - (R.y + R.labelH) * PT_PER_IN;
+            var sq = lay.pathItems.rectangle(top, left, S, S);
+            sq.name = "Reference swatch";
+            sq.filled = true; sq.fillColor = col; sq.stroked = false;
+            var tf = lay.textFrames.pointText([left + S / 2, top + R.baselinePt]);
+            tf.name = "Reference label";
+            tf.contents = R.label;
+            var ca = tf.textRange.characterAttributes;
+            try { ca.textFont = app.textFonts.getByName(R.font); }
+            catch (e) { warnings.push("Myriad Pro Regular isn't installed: the reference label uses another font."); }
+            ca.size = R.fontPt;
+            var k100;
+            if (doc.documentColorSpace === DocumentColorSpace.CMYK) { k100 = new CMYKColor(); k100.black = 100; }
+            else { k100 = new RGBColor(); k100.red = 0; k100.green = 0; k100.blue = 0; }  // set to K 100 by SwitchOpenDocsToCMYK.jsx
+            ca.fillColor = k100;
+            tf.textRange.paragraphAttributes.justification = Justification.CENTER;
+            var gb = tf.geometricBounds, w = gb[2] - gb[0];
+            if (w > S) ca.size = R.fontPt * S / w;                       // long names: keep the label within the square's width
+            log("reference swatch: " + R.swatch.name + " at " + R.x + "," + R.y + " in");
+        }
         return doc;
     }
 
@@ -454,7 +519,7 @@
             var aiFile = new File(pdf.fsName.replace(/\.pdf$/i, "") + ".ai");
             progText.text = (i + 1) + " / " + ENTRIES.length + "  " + entry.path;
             progBar.value = i; prog.update();
-            log("--- " + entry.path + " (" + entry.sku + " " + entry.size + ")");
+            log("--- " + entry.path + " (" + entry.sku + " " + entry.size + ")" + (entry.logos ? " · " + entry.logos.count + " logos" : "") + (entry.ref ? " · ref " + entry.ref.swatch.name : ""));
             if (!pdf.exists) { failed.push(entry.path + ": file not found"); log("missing"); continue; }
             if (SKIP_EXISTING && aiFile.exists) { skipped++; log("skipped: .ai exists"); continue; }
             var doc = null, warnings = [];

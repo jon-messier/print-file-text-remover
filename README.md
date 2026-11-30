@@ -3,14 +3,7 @@
 Static site, with no build step and no server code. Everything runs in the user's browser.
 
 ## Deploy to Netlify
-- **From this repo:** connect it in Netlify, leave the build command empty and set the publish directory to `/`. Every push to `main` is a production deploy; pushes to other branches and pull requests make free preview deploys.
-- **By hand:** drag the repo folder (without `source/`) onto https://app.netlify.com/drop.
-
-## Run locally (no Netlify)
-On a Mac, double-click `Start (Mac).command`, or run `python3 serve.py` in this folder and open http://localhost:8765.
-
-## How to use it
-Click **How to** in the site's top bar for the full step-by-step guide (site, LiveTextBatch.jsx, SwitchOpenDocsToCMYK.jsx).
+Drag this whole folder onto https://app.netlify.com/drop (or connect it to a repo with publish directory `.`).
 
 ## Files
 - `index.html`, `css/app.css`: the page
@@ -26,22 +19,23 @@ Click **How to** in the site's top bar for the full step-by-step guide (site, Li
 - `tools/SwitchOpenDocsToCMYK.jsx`: run on the opened `.ai` files afterwards; switches each to CMYK, saves and closes. (Illustrator ignores the colour-mode menu for documents a script opened, so this has to run on files you opened.)
 
 ## Detection (js/roles.js)
-- Numbers: 1–2 glyph groups ≥ 1 in; whole, digits-only and digit-by-digit OCR, plus the front/back pair structure. Back number = strongest number evidence ≥ 3 in (then biggest). Front number = the same lettering or reading as the back number.
-- Outlines: one stroke path for the whole word, or one per glyph; both are removed with the lettering.
+- Numbers: 1–2 glyph groups ≥ 1 in; whole, digits-only and digit-by-digit OCR, plus the front/back pair structure. Back number = biggest (≥ 3 in).
 - Player name: NAME/PLAYER if read, otherwise the word centred next to the back number. Lettering that appears more than once (team names) is excluded.
 - Every size of a design must agree: lettering is matched across sizes by glyph structure.
-- Tested on 228 generated files across 46 fonts (block, slab, sans, condensed, serif, script, handwriting): 644/644 caught, 0 wrong removals.
+- Tested on 228 generated files across 46 fonts (block, slab, sans, condensed, serif, script, handwriting): 644/644 caught, 0 wrong removals. Corpus generator: tools/inject.py (not part of the site).
 
 ## Rules (edit in js/engine.js and js/app.js)
 - `PLACEHOLDERS` in engine.js: words removed automatically (NAME, PLAYER, PLAYERNAME, 00)
 - `OCR_TEXT` (85) / `OCR_LOW` (60) in app.js: confidence thresholds
 - Design grouping: `SM_<order>.<n>_<size>.pdf` -> one design per folder + order number
 
-## Source (`source/`, not used by the site at runtime)
-- `LiveTextBuilder_v13.jsx`: the standalone Illustrator builder and the source of every SKU preset (positions, heights, stacking, aliases, swatch library).
-- `extract-presets.cjs`: regenerates `js/livetext-data.js` from it. Run after changing a preset:
-  `node source/extract-presets.cjs source/LiveTextBuilder_v13.jsx js/livetext-data.js`
-- `template.jsx` + `build-batch.cjs`: rebuild `tools/LiveTextBatch.jsx` (the template plus text-building code copied verbatim from v13):
-  `node source/build-batch.cjs source/LiveTextBuilder_v13.jsx source/template.jsx tools/LiveTextBatch.jsx`
+## Logos (experimental, `js/engine.js` + `js/extras.js`)
+- Placed-art logos: a form XObject that starts with a rectangle clip around its own artwork (the vendor's wrapper for every uploaded piece of art), drawn inside a panel and covering at most half of it.
+- Text logos: lettering that isn't switched on as personalization (Remove tab).
+- With "Separate logos" on, `buildCleanPDF` deletes each logo's `Do` (or its glyph paths) from the panel, drops the logo's own no-op rectangle clip, and redraws it at the end of the page content (original content wrapped in q/Q). Nothing else changes; the pixel check confirms it looks the same.
+- LiveTextBatch.jsx checks the topmost items of the artwork layer against the logo boxes in the manifest and moves them to a "Logos" layer.
 
-After any change, bump `?v=` on the script tags in `index.html` and the build stamp in the header so browsers pick up the new code.
+## Reference swatch (`colourMap` / `bestEmptySpot` in engine.js, Color ref tab)
+- Each page is drawn at 8 px/in with one flat ID colour per fill colour (clips honoured) to get the visible area of every colour inside the garments. Black/white, tints and gradients are skipped; an unnamed (RGB/CMYK) winner is flagged for a manual pick.
+- The 2 x 2.347 in block (square + label) goes where the distance to any artwork or the artboard edge is largest.
+- LiveTextBatch.jsx draws it on a "Color reference" layer, like SG swatch example.ai: label (swatch name in spaced capitals) in Myriad Pro Regular 22.91 pt, centred, baseline 5.79 pt above a 2 x 2 in square filled with the swatch, no stroke. SwitchOpenDocsToCMYK.jsx sets the label to K 100 after the switch.

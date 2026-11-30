@@ -323,22 +323,27 @@ function extractShapes(ops) {
   const stack = [];
   let m = [1, 0, 0, 1, 0, 0], fill = null, cs = null, stroke = null, scs = null, lw = 1;
   let polys = [], cur = null, nsub = 0, npts = 0, clip = false, pathStart = -1;
+  // raw byte ranges of the state ops in effect (colours, line style, gs): lets a shape be redrawn elsewhere
+  let raw = { cs: null, fc: null, CS: null, sc: null, st: {}, gs: [] };
+  const rawCopy = r => ({ cs: r.cs, fc: r.fc, CS: r.CS, sc: r.sc, st: { ...r.st }, gs: [...r.gs] });
   let bb = null;
   const add = p => { npts++; if (!bb) bb = [p[0], p[1], p[0], p[1]]; else { if (p[0] < bb[0]) bb[0] = p[0]; if (p[1] < bb[1]) bb[1] = p[1]; if (p[0] > bb[2]) bb[2] = p[0]; if (p[1] > bb[3]) bb[3] = p[1]; } };
   const reset = () => { polys = []; cur = null; nsub = 0; npts = 0; clip = false; pathStart = -1; bb = null; };
   ops.forEach((o, i) => {
     const a = o.args;
     switch (o.op) {
-      case 'q': stack.push([m, fill, cs, stroke, scs, lw]); break;
-      case 'Q': if (stack.length) [m, fill, cs, stroke, scs, lw] = stack.pop(); break;
-      case 'w': if (typeof a[0] === 'number') lw = a[0]; break;
-      case 'CS': scs = a[0] && a[0].name; break;
+      case 'q': stack.push([m, fill, cs, stroke, scs, lw, rawCopy(raw)]); break;
+      case 'Q': if (stack.length) [m, fill, cs, stroke, scs, lw, raw] = stack.pop(); break;
+      case 'w': if (typeof a[0] === 'number') lw = a[0]; raw.st.w = [o.s, o.e]; break;
+      case 'j': case 'J': case 'M': case 'd': case 'ri': case 'i': raw.st[o.op] = [o.s, o.e]; break;
+      case 'gs': raw.gs.push([o.s, o.e]); break;
+      case 'CS': scs = a[0] && a[0].name; raw.CS = [o.s, o.e]; break;
       case 'SC': case 'SCN': case 'RG': case 'G': case 'K':
-        stroke = o.op.toLowerCase() + '|' + scs + '|' + a.map(x => typeof x === 'number' ? x.toFixed(4) : (x.name || '?')).join(','); break;
+        stroke = o.op.toLowerCase() + '|' + scs + '|' + a.map(x => typeof x === 'number' ? x.toFixed(4) : (x.name || '?')).join(','); raw.sc = [o.s, o.e]; break;
       case 'cm': if (a.length === 6) m = mul(a, m); break;
-      case 'cs': cs = a[0] && a[0].name; break;
+      case 'cs': cs = a[0] && a[0].name; raw.cs = [o.s, o.e]; break;
       case 'sc': case 'scn': case 'rg': case 'g': case 'k':
-        fill = o.op + '|' + cs + '|' + a.map(x => typeof x === 'number' ? x.toFixed(4) : (x.name || '?')).join(','); break;
+        fill = o.op + '|' + cs + '|' + a.map(x => typeof x === 'number' ? x.toFixed(4) : (x.name || '?')).join(','); raw.fc = [o.s, o.e]; break;
       case 'm': {
         if (pathStart < 0) pathStart = i;
         const p = tp(m, a[0], a[1]); add(p); nsub++; cur = [p]; polys.push(cur); break;
@@ -364,10 +369,10 @@ function extractShapes(ops) {
         q4.forEach(add); nsub++; polys.push(q4); cur = null; break;
       }
       case 'W': case 'W*': clip = true; break;
-      case 'Do': xobjs.push({ i, name: a[0] && a[0].name, m }); break;
+      case 'Do': xobjs.push({ i, name: a[0] && a[0].name, m, s: o.s, e: o.e, raw: rawCopy(raw) }); break;
       default:
         if (PAINT_OPS.has(o.op)) {
-          if (bb) shapes.push({ idx: i, op: o.op, clip, fill, stroke, lwPt: lw * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])), nsub, npts, bbox: bb, polys, rangeStart: ops[pathStart].s, rangeEnd: o.e, evenOdd: o.op.endsWith('*') });
+          if (bb) shapes.push({ idx: i, op: o.op, clip, fill, stroke, lwPt: lw * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])), nsub, npts, bbox: bb, polys, rangeStart: ops[pathStart].s, rangeEnd: o.e, evenOdd: o.op.endsWith('*'), m, raw: rawCopy(raw), isRect: ops[pathStart].op === 're' && nsub === 1 });
           reset();
         }
     }
@@ -575,15 +580,17 @@ export async function analyzePDF(bytes) {
   const streams = new Map(); // objnum -> {obj, decoded}
   const candidates = [];
   const seen = new Set();
+  const summaries = new Map(); // form objnum -> what it draws, in its own space (see summarize)
+  const logos = [];            // placed-art logos (see below)
 
-  async function visit(streamObjs, res, chain, ctm, isPage) {
+  async function visit(streamObjs, res, chain, ctm, isPage, anc = []) {
     for (const obj of streamObjs) {
       if (seen.has(obj.num)) continue;
       seen.add(obj.num);
       const data = await doc.decoded(obj);
       const ops = tokenizeContent(data);
       const { shapes, xobjs } = extractShapes(ops);
-      streams.set(obj.num, { obj, data, ops, shapes, chain });
+      streams.set(obj.num, { obj, data, ops, shapes, chain, ctm, res, anc, xobjs });
       const sc = Math.hypot(ctm[0], ctm[1]);
       for (const run0 of findRuns(shapes)) {
         const wordShape = run0.length === 1 && W(run0[0]) / Math.max(H(run0[0]), 1e-6) >= 1.6; // script word drawn as one shape
@@ -630,8 +637,57 @@ export async function analyzePDF(bytes) {
         const mat = doc.resolve(xo.dict.get('Matrix'));
         if (mat) mm = mul(mat.map(v => doc.resolve(v)), x.m);
         const xres = doc.resolve(xo.dict.get('Resources')) || res;
-        await visit([xo], xres, chain + '/' + x.name, mul(mm, ctm), false);
+        await visit([xo], xres, chain + '/' + x.name, mul(mm, ctm), false, [...anc, obj.num]);
+        x.xoNum = ref.n; x.formM = mat ? mat.map(v => doc.resolve(v)) : null;
       }
+      summarize(obj.num);
+      if (!isPage) findPlacedArt(obj.num);
+    }
+  }
+
+  // What a form draws, in its own coordinates (before its /Matrix): painted box, fill count,
+  // structure signature, and whether it starts with a rectangle clip around all of it
+  // (how the vendor's system wraps every placed piece of artwork).
+  function summarize(num) {
+    const st = streams.get(num);
+    let art = null, nf = 0; const parts = [];
+    for (const sh of st.shapes) if (!sh.clip) { art = unionB(art, trueBox(sh)); if (FILL_OPS.has(sh.op)) nf++; parts.push(sh.nsub + '.' + sh.npts); }
+    for (const x of st.xobjs) {
+      const k = x.xoNum != null && summaries.get(x.xoNum);
+      if (!k) continue;
+      const km = k.formM ? mul(k.formM, x.m) : x.m;
+      if (k.art) art = unionB(art, boxThrough(k.art, km));
+      nf += k.nf; parts.push('[' + k.sig + ']');
+    }
+    const firstPaint = st.shapes.find(sh => !sh.clip);
+    const firstClip = st.shapes.find(sh => sh.clip);
+    let rectClip = null;
+    // art boxes follow the curves themselves (not their control points), so the clip must really contain them
+    const tol = art ? Math.max(0.5, 0.002 * Math.max(art[2] - art[0], art[3] - art[1])) : 0;
+    if (firstClip && firstClip.isRect && (!firstPaint || firstClip.idx < firstPaint.idx) && art &&
+        firstClip.bbox[0] <= art[0] + tol && firstClip.bbox[1] <= art[1] + tol && firstClip.bbox[2] >= art[2] - tol && firstClip.bbox[3] >= art[3] - tol)
+      rectClip = [firstClip.rangeStart, firstClip.rangeEnd];
+    const xo = st.obj;
+    const fm = doc.resolve(xo.dict && xo.dict.get('Matrix'));
+    summaries.set(num, { art, nf, sig: nf + ':' + hash(parts.join(',')), rectClip, formM: fm ? fm.map(v => doc.resolve(v)) : null });
+  }
+
+  // Placed artwork inside a garment panel = a logo: a form wrapped in a rectangle clip around
+  // its own artwork, that sits inside the panel it's drawn in and covers at most half of it.
+  function findPlacedArt(parentNum) {
+    const st = streams.get(parentNum);
+    let panel = null;
+    for (const sh of st.shapes) if (sh.clip) panel = unionB(panel, boxThrough(sh.bbox, st.ctm));
+    if (!panel) return;
+    for (const x of st.xobjs) {
+      const k = x.xoNum != null && summaries.get(x.xoNum);
+      if (!k || !k.rectClip || !k.art || !k.nf) continue;
+      const full = mul(k.formM ? mul(k.formM, x.m) : x.m, st.ctm);
+      const box = boxThrough(k.art, full);
+      const a = areaB(box), inter = areaB(interB(box, panel));
+      if (!(a > 0) || inter / a < 0.9 || a > 0.5 * areaB(panel)) continue;
+      logos.push({ id: logos.length, kind: 'art', parent: parentNum, xoNum: x.xoNum, name: x.name, doRange: [x.s, x.e],
+                   m: mul(x.m, st.ctm), raw: x.raw, res: st.res, rectClip: k.rectClip, box, sig: k.sig, nf: k.nf });
     }
   }
 
@@ -640,52 +696,157 @@ export async function analyzePDF(bytes) {
   const cobjs = contents.map(r => doc.get(r.n));
   // A page with several content streams is treated as one top level
   await visit(cobjs, page.resources, 'page', [1, 0, 0, 1, 0, 0], true);
-  return { doc, streams, candidates, mediaBox: mb, spots: doc._spots || {} };
+  return { doc, streams, candidates, mediaBox: mb, spots: doc._spots || {}, logos, page };
 }
 
+// box of what a shape actually paints (its flattened outline, not the curve control points)
+function trueBox(sh) {
+  let b = null;
+  for (const poly of sh.polys) for (const p of poly) b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])] : [p[0], p[1], p[0], p[1]];
+  if (!b) return sh.bbox;
+  if (STROKE_OPS.has(sh.op) || /^[Bbs]/.test(sh.op)) { const w = sh.lwPt / 2 / Math.max(1e-6, Math.sqrt(Math.abs(sh.m[0] * sh.m[3] - sh.m[1] * sh.m[2]))) * Math.sqrt(Math.abs(sh.m[0] * sh.m[3] - sh.m[1] * sh.m[2])); b = [b[0] - w, b[1] - w, b[2] + w, b[3] + w]; }
+  return b;
+}
+const unionB = (a, b) => !a ? b.slice() : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
+const interB = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+const areaB = b => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+function boxThrough(b, m) {
+  const p = [tp(m, b[0], b[1]), tp(m, b[2], b[1]), tp(m, b[0], b[3]), tp(m, b[2], b[3])];
+  return [Math.min(...p.map(q => q[0])), Math.min(...p.map(q => q[1])), Math.max(...p.map(q => q[0])), Math.max(...p.map(q => q[1]))];
+}
+function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); }
+
 // Remove the given candidates (glyph fills + outline strokes). Returns new PDF bytes.
-export async function buildCleanPDF(analysis, removeIds) {
+// sep (optional): logos to separate = { art: [logo ids], text: [[candidate ids], ...] }.
+// Separated logos are taken out of the panel they were drawn in (and out of its clip) and
+// redrawn, unchanged, at the very end of the page: on top of everything, one group each.
+export async function buildCleanPDF(analysis, removeIds, sep = null) {
   const { doc, streams, candidates } = analysis;
+  const artIds = sep && sep.art ? sep.art : [], textGroups = sep && sep.text ? sep.text.filter(g => g.length) : [];
   const byObj = new Map();
+  const del = (num, a, b) => { if (!byObj.has(num)) byObj.set(num, []); byObj.get(num).push([a, b]); };
   for (const id of removeIds) {
     const c = candidates[id];
-    const list = byObj.get(c.objNum) || [];
-    for (const s of c.glyphs) list.push([s.rangeStart, s.rangeEnd]);
-    for (const o of c.outlines || (c.outline ? [c.outline] : [])) list.push([o.rangeStart, o.rangeEnd]);
-    byObj.set(c.objNum, list);
+    for (const s of c.glyphs) del(c.objNum, s.rangeStart, s.rangeEnd);
+    for (const o of c.outlines || (c.outline ? [c.outline] : [])) del(c.objNum, o.rangeStart, o.rangeEnd);
   }
-  if (!byObj.size) return doc.bytes;
+  if (!byObj.size && !artIds.length && !textGroups.length) return doc.bytes;
+
   const parts = [];
   const entries = [];
   let offset = doc.bytes.length;
   const push = s => { const b = typeof s === 'string' ? enc.encode(s) : s; parts.push(b); offset += b.length; };
   push('\n');
+  const writeStream = async (num, gen, dict, plain) => {
+    const z = await deflate(plain);
+    const d = new Map(dict);
+    d.set('Length', z.length);
+    d.set('Filter', new Name('FlateDecode'));
+    d.delete('DecodeParms');
+    entries.push([num, gen, offset]);
+    push(`${num} ${gen} obj\n${serialize(d)}\nstream\n`);
+    push(z);
+    push('\nendstream\nendobj\n');
+  };
+  const cat = chunks => { const t = chunks.reduce((a, c) => a + c.length, 0), out = new Uint8Array(t); let k = 0; for (const c of chunks) { out.set(c, k); k += c.length; } return out; };
+  const num6 = m => m.map(v => +v.toFixed(6)).join(' ');
+  let nextNum = doc.size;
+  let size = doc.size;
+
+  // ---- logos: what to draw on top, and what to take out of the panels
+  const page = analysis.page || doc.firstPage();
+  const top = [];                       // content for the new last content stream
+  const xoAdd = new Map(), gsAdd = new Map();
+  const gsName = (st, rng) => {          // "/GS0 gs" in a panel -> a page-level alias
+    const m = dec.decode(st.data.subarray(rng[0], rng[1])).match(/\/([^\s\/\[\]<>()]+)\s+gs\s*$/);
+    if (!m) return '';
+    const eg = st.res && doc.resolve(st.res.get('ExtGState'));
+    const v = eg && eg.get(m[1]);
+    if (v == null) return '';
+    const alias = 'LgGS' + gsAdd.size;
+    gsAdd.set(alias, v);
+    return `/${alias} gs `;
+  };
+  for (const id of artIds) {
+    const L = analysis.logos[id];
+    const st = streams.get(L.parent);
+    del(L.parent, L.doRange[0], L.doRange[1]);                       // out of the panel
+    if (L.rectClip) del(L.xoNum, L.rectClip[0], L.rectClip[1]);      // its own box-shaped clip does nothing: drop it
+    const alias = 'LgXO' + xoAdd.size;
+    const xd = st.res && doc.resolve(st.res.get('XObject'));
+    xoAdd.set(alias, xd.get(L.name));
+    top.push(`q ${num6(L.m)} cm ${L.raw.gs.map(r => gsName(st, r)).join('')}/${alias} Do Q\n`);
+  }
+  for (const ids of textGroups) {
+    const cs = ids.map(i => candidates[i]);
+    const num = cs[0].objNum, st = streams.get(num);
+    const shapes = [];
+    for (const c of cs) { for (const s of c.glyphs) shapes.push(s); for (const o of c.outlines || (c.outline ? [c.outline] : [])) shapes.push(o); }
+    const uniq = [...new Map(shapes.map(s => [s.idx, s])).values()].sort((a, b) => a.idx - b.idx);
+    const chunks = [];
+    let bb = null;
+    const raw = r => r ? [st.data.subarray(r[0], r[1]), enc.encode(' ')] : [];
+    for (const s of uniq) {
+      del(num, s.rangeStart, s.rangeEnd);
+      bb = unionB(bb, s.bbox);
+      chunks.push(enc.encode(`q ${num6(s.m)} cm `));
+      for (const r of s.raw.gs) chunks.push(...raw(r));
+      for (const k of ['w', 'j', 'J', 'M', 'd', 'ri', 'i']) chunks.push(...raw(s.raw.st[k]));
+      chunks.push(...raw(s.raw.cs), ...raw(s.raw.fc), ...raw(s.raw.CS), ...raw(s.raw.sc));
+      // the path itself, in the coordinates the cm above sets up (undo m: the path bytes are in pre-cm units)
+      chunks.push(st.data.subarray(s.rangeStart, s.rangeEnd), enc.encode(' Q\n'));
+    }
+    const pad = 0.25 * Math.max(bb[2] - bb[0], bb[3] - bb[1]);
+    const srcDict = st.obj.dict && st.obj.dict.get('Resources');
+    const resRef = srcDict != null ? srcDict : (page.dict.get('Resources') || page.resources);
+    const d = new Map([['Type', new Name('XObject')], ['Subtype', new Name('Form')],
+      ['BBox', [bb[0] - pad, bb[1] - pad, bb[2] + pad, bb[3] + pad].map(v => +v.toFixed(3))],
+      ['Matrix', st.ctm.map(v => +v.toFixed(6))], ['Resources', resRef]]);
+    // shape bboxes are in the stream's coordinates after its cm's; the path bytes are in the
+    // coordinates before them, so each path is wrapped in its own "m cm" above.
+    const n = nextNum++;
+    await writeStream(n, 0, d, cat(chunks));
+    const alias = 'LgXO' + xoAdd.size;
+    xoAdd.set(alias, new Ref(n, 0));
+    top.push(`q /${alias} Do Q\n`);
+  }
+
+  // ---- rewrite the streams that lost something
   for (const [num, ranges] of [...byObj].sort((a, b) => a[0] - b[0])) {
     const st = streams.get(num);
     ranges.sort((a, b) => a[0] - b[0]);
     const chunks = []; let p = 0;
     for (const [s, e] of ranges) { if (s < p) continue; chunks.push(st.data.subarray(p, s)); chunks.push(enc.encode('\n')); p = e; }
     chunks.push(st.data.subarray(p));
-    const total = chunks.reduce((a, c) => a + c.length, 0);
-    const plain = new Uint8Array(total); let k = 0;
-    for (const c of chunks) { plain.set(c, k); k += c.length; }
-    const z = await deflate(plain);
-    const d = new Map(st.obj.dict);
-    d.set('Length', z.length);
-    d.set('Filter', new Name('FlateDecode'));
-    d.delete('DecodeParms');
-    entries.push([num, st.obj.gen, offset]);
-    push(`${num} ${st.obj.gen} obj\n${serialize(d)}\nstream\n`);
-    push(z);
-    push('\nendstream\nendobj\n');
+    await writeStream(num, st.obj.gen, st.obj.dict, cat(chunks));
   }
+
+  // ---- page: original content wrapped in q..Q (so nothing it leaves set leaks), then the logos
+  if (top.length) {
+    const qNum = nextNum++, topNum = nextNum++;
+    await writeStream(qNum, 0, new Map(), enc.encode('q\n'));
+    await writeStream(topNum, 0, new Map(), enc.encode('\nQ\n' + top.join('')));
+    const pageNum = page.ref.n, pageObj = doc.get(pageNum);
+    const pd = new Map(page.dict);
+    const oldC = pd.get('Contents');
+    const oldList = Array.isArray(doc.resolve(oldC)) ? doc.resolve(oldC) : [oldC];
+    pd.set('Contents', [new Ref(qNum, 0), ...oldList, new Ref(topNum, 0)]);
+    const res = new Map(page.resources || []);
+    const xo = new Map(doc.resolve(res.get('XObject')) || []); for (const [k, v] of xoAdd) xo.set(k, v); res.set('XObject', xo);
+    if (gsAdd.size) { const eg = new Map(doc.resolve(res.get('ExtGState')) || []); for (const [k, v] of gsAdd) eg.set(k, v); res.set('ExtGState', eg); }
+    pd.set('Resources', res);
+    entries.push([pageNum, pageObj.gen, offset]);
+    push(`${pageNum} ${pageObj.gen} obj\n${serialize(pd)}\nendobj\n`);
+  }
+  size = Math.max(size, nextNum);
+
   const xrefOff = offset;
   let x = 'xref\n';
   entries.sort((a, b) => a[0] - b[0]);
   for (const [num, gen, off] of entries) x += `${num} 1\n${String(off).padStart(10, '0')} ${String(gen).padStart(5, '0')} n \n`;
   const tr = new Map();
   for (const key of ['Root', 'Info', 'ID', 'Encrypt']) if (doc.trailer.has(key)) tr.set(key, doc.trailer.get(key));
-  tr.set('Size', doc.size);
+  tr.set('Size', size);
   tr.set('Prev', doc.startxref);
   x += `trailer\n${serialize(tr)}\nstartxref\n${xrefOff}\n%%EOF\n`;
   push(x);
@@ -716,4 +877,144 @@ export function isPlaceholder(norm, n) {
 // "WEARER'S RIGHT SLEEVE") are never removed and never listed.
 export function isVendorLabel(norm) {
   return /^NEW$/.test(norm) || /^SL[A-Z]{2}\d{3}/.test(norm) || /^\d+X\d+/.test(norm) || /SLEEVE$/.test(norm) || /^WEARER/.test(norm);
+}
+
+// ---------------------------------------------------------------- colour map (reference swatch)
+// Draws the page at ppi pixels per inch with one flat "ID colour" per fill colour, honouring
+// clips, so each pixel says which colour is visible there. Returns per-colour pixel counts
+// (= visible area inside the garments) and an occupancy grid for finding empty space.
+// makeCanvas(w, h) must return a 2D canvas (browser only).
+export function colourMap(analysis, ppi, makeCanvas) {
+  const { doc, mediaBox: mb } = analysis;
+  const W = Math.max(1, Math.round((mb[2] - mb[0]) / 72 * ppi)), Hh = Math.max(1, Math.round((mb[3] - mb[1]) / 72 * ppi));
+  const cv = makeCanvas(W, Hh);
+  const ctx = cv.getContext('2d', { willReadFrequently: true });
+  const k = ppi / 72;
+  const base = [k, 0, 0, -k, -mb[0] * k, mb[3] * k];
+  const keys = [], keyIdx = new Map(), info = [];
+  const idOf = (key, c) => { if (!keyIdx.has(key)) { keyIdx.set(key, keys.length); keys.push(key); info.push(c); } return keyIdx.get(key); };
+  const css = i => `rgb(${1 + (i % 250)},${1 + Math.floor(i / 250)},77)`;
+  const keyFor = (res, str) => {
+    const c = resolveColor(doc, res, str);
+    if (!c) return idOf('other', null);
+    if (c.kind === 'spot') return idOf(c.tint >= 0.999 ? 'spot:' + c.name : `spot:${c.name}@${c.tint.toFixed(2)}`, c);
+    return idOf(c.kind + ':' + c.v.map(v => Math.round(v * 100) / 100).join('/'), c);
+  };
+  const other = idOf('other', null);
+  const seen = new Set();
+  function run(obj, res, ctm, depth) {
+    if (depth > 30) return;
+    const st = analysis.streams.get(obj.num);
+    const ops = st ? st.ops : null;
+    if (!ops) return;
+    let path = new Path2D(), pending = null, lw = 1, fill = null, cs = null, stroke = null, scs = null, cur = ctm;
+    const stack = [];
+    const T = m => ctx.setTransform(m[0], m[1], m[2], m[3], m[4], m[5]);
+    T(cur);
+    for (const o of ops) {
+      const a = o.args;
+      switch (o.op) {
+        case 'q': ctx.save(); stack.push([cur, lw, fill, cs, stroke, scs]); break;
+        case 'Q': if (stack.length) { ctx.restore(); [cur, lw, fill, cs, stroke, scs] = stack.pop(); T(cur); } break;
+        case 'cm': if (a.length === 6) { cur = mul(a, cur); T(cur); } break;
+        case 'w': if (typeof a[0] === 'number') lw = a[0]; break;
+        case 'cs': cs = a[0] && a[0].name; break;
+        case 'CS': scs = a[0] && a[0].name; break;
+        case 'sc': case 'scn': case 'rg': case 'g': case 'k':
+          fill = o.op + '|' + cs + '|' + a.map(x => typeof x === 'number' ? x.toFixed(4) : (x.name || '?')).join(','); break;
+        case 'SC': case 'SCN': case 'RG': case 'G': case 'K':
+          stroke = o.op.toLowerCase() + '|' + scs + '|' + a.map(x => typeof x === 'number' ? x.toFixed(4) : (x.name || '?')).join(','); break;
+        case 'm': path.moveTo(a[0], a[1]); break;
+        case 'l': path.lineTo(a[0], a[1]); break;
+        case 'c': path.bezierCurveTo(a[0], a[1], a[2], a[3], a[4], a[5]); break;
+        case 'v': { path.bezierCurveTo(a[0], a[1], a[0], a[1], a[2], a[3]); break; } // approximation: first control = current point
+        case 'y': path.bezierCurveTo(a[0], a[1], a[2], a[3], a[2], a[3]); break;
+        case 'h': path.closePath(); break;
+        case 're': path.rect(a[0], a[1], a[2], a[3]); break;
+        case 'W': pending = 'nonzero'; break;
+        case 'W*': pending = 'evenodd'; break;
+        case 'sh': ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = css(other); ctx.fillRect(0, 0, W, Hh); ctx.restore(); break;
+        case 'BI': ctx.fillStyle = css(other); ctx.fillRect(0, 0, 1, 1); break;
+        case 'Do': {
+          const xd = res && doc.resolve(res.get('XObject'));
+          const ref = xd && a[0] && xd.get(a[0].name);
+          const xo = ref instanceof Ref ? doc.get(ref.n) : null;
+          if (!xo || !xo.stream) break;
+          const sub = doc.resolve(xo.dict.get('Subtype'));
+          ctx.save();
+          if (sub && sub.name === 'Form') {
+            const mat = doc.resolve(xo.dict.get('Matrix'));
+            const m2 = mat ? mul(mat.map(v => doc.resolve(v)), cur) : cur;
+            T(m2);
+            const bb = doc.resolve(xo.dict.get('BBox'));
+            if (bb) { const b = bb.map(v => doc.resolve(v)); const p = new Path2D(); p.rect(b[0], b[1], b[2] - b[0], b[3] - b[1]); ctx.clip(p); }
+            run(xo, doc.resolve(xo.dict.get('Resources')) || res, m2, depth + 1);
+          } else { ctx.fillStyle = css(other); ctx.fillRect(0, 0, 1, 1); }
+          ctx.restore(); T(cur);
+          break;
+        }
+        default:
+          if (PAINT_OPS.has(o.op)) {
+            const rule = o.op.endsWith('*') ? 'evenodd' : 'nonzero';
+            if (FILL_OPS.has(o.op)) { ctx.fillStyle = css(keyFor(res, fill)); ctx.fill(path, rule); }
+            if (STROKE_OPS.has(o.op) || /^[Bbs]/.test(o.op)) { ctx.strokeStyle = css(stroke ? keyFor(res, stroke) : other); ctx.lineWidth = Math.max(lw, 0.01); ctx.stroke(path); }
+            if (pending) ctx.clip(path, pending);
+            path = new Path2D(); pending = null;
+          }
+      }
+    }
+  }
+  const page = analysis.page || doc.firstPage();
+  let contents = page.dict.get('Contents');
+  contents = Array.isArray(doc.resolve(contents)) ? doc.resolve(contents) : [contents];
+  for (const r of contents) { const o = doc.get(r.n); if (o) { ctx.save(); run(o, page.resources, base, 0); ctx.restore(); } }
+  const px = ctx.getImageData(0, 0, W, Hh).data;
+  const counts = new Array(keys.length).fill(0);
+  const occ = new Uint8Array(W * Hh);
+  for (let i = 0, p = 0; i < occ.length; i++, p += 4) {
+    if (px[p + 3] === 0) continue;
+    occ[i] = 1;
+    if (px[p + 3] === 255 && px[p + 2] === 77) { const id = (px[p] - 1) + (px[p + 1] - 1) * 250; if (id >= 0 && id < keys.length) counts[id]++; }
+  }
+  return { W, H: Hh, ppi, keys, info, counts, occ };
+}
+
+// Best spot for a w x h (inches) block in empty space: as far as possible from any artwork
+// and the artboard edge. Returns {x, y} (inches from the artboard's top-left) and clearance (in).
+export function bestEmptySpot(map, wIn, hIn) {
+  const { W, H, ppi, occ } = map;
+  const INF = 1e9, d = new Float32Array(W * H);
+  for (let i = 0; i < d.length; i++) d[i] = occ[i] ? 0 : INF;
+  // the artboard edge counts as an obstacle
+  for (let x = 0; x < W; x++) { d[x] = Math.min(d[x], 1); d[(H - 1) * W + x] = Math.min(d[(H - 1) * W + x], 1); }
+  for (let y = 0; y < H; y++) { d[y * W] = Math.min(d[y * W], 1); d[y * W + W - 1] = Math.min(d[y * W + W - 1], 1); }
+  // chamfer distance (3-4), in pixels
+  const a = 1, b = Math.SQRT2;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x; let v = d[i];
+    if (x > 0) v = Math.min(v, d[i - 1] + a);
+    if (y > 0) { v = Math.min(v, d[i - W] + a); if (x > 0) v = Math.min(v, d[i - W - 1] + b); if (x < W - 1) v = Math.min(v, d[i - W + 1] + b); }
+    d[i] = v;
+  }
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+    const i = y * W + x; let v = d[i];
+    if (x < W - 1) v = Math.min(v, d[i + 1] + a);
+    if (y < H - 1) { v = Math.min(v, d[i + W] + a); if (x < W - 1) v = Math.min(v, d[i + W + 1] + b); if (x > 0) v = Math.min(v, d[i + W - 1] + b); }
+    d[i] = v;
+  }
+  const rw = Math.ceil(wIn * ppi), rh = Math.ceil(hIn * ppi);
+  if (rw >= W || rh >= H) return null;
+  // sliding-window minimum: rows, then columns
+  const rowMin = new Float32Array((W - rw + 1) * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x <= W - rw; x++) {
+    let m = INF; for (let k = 0; k < rw; k++) { const v = d[y * W + x + k]; if (v < m) m = v; }
+    rowMin[y * (W - rw + 1) + x] = m;
+  }
+  let best = -1, bx = 0, by = 0;
+  const CW = W - rw + 1;
+  for (let x = 0; x < CW; x++) for (let y = 0; y <= H - rh; y++) {
+    let m = INF; for (let k = 0; k < rh; k++) { const v = rowMin[(y + k) * CW + x]; if (v < m) { m = v; if (m <= best) break; } }
+    if (m > best) { best = m; bx = x; by = y; }
+  }
+  return { x: bx / ppi, y: by / ppi, clearance: best / ppi };
 }

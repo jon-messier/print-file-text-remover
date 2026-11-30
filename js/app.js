@@ -1,8 +1,9 @@
-import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel } from './engine.js?v=18';
-import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=18';
-import { fileSpec } from './livetext.js?v=18';
-import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=18';
-import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts } from './livepanel.js?v=18';
+import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=20';
+import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=20';
+import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=20';
+import { fileSpec } from './livetext.js?v=20';
+import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=20';
+import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts } from './livepanel.js?v=20';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
@@ -14,7 +15,7 @@ const VERIFY_W = 700;  // px width for the automatic pixel check
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-const state = { files: [], groups: new Map(), current: -1, mode: 'compare', busy: false, panelTab: 'remove' };
+const state = { files: [], groups: new Map(), current: -1, mode: 'compare', busy: false, panelTab: 'remove', logosOn: false };
 window.__state = state; // for debugging / automated tests
 
 // ------------------------------------------------------------ intake
@@ -116,6 +117,12 @@ async function processAll() {
     try {
       if (!f.bytes) f.bytes = new Uint8Array(await f.file.arrayBuffer());
       f.analysis = await analyzePDF(f.bytes);
+      // colours by visible area + the emptiest spot for the reference swatch
+      try {
+        const map = colourMap(f.analysis, 8, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; });
+        f.refSpot = bestEmptySpot(map, REF.size, REF.blockH);
+        f.cmap = { keys: map.keys, info: map.info, counts: map.counts };
+      } catch (e) { console.error('colour map', f.path, e); f.cmap = null; f.refSpot = null; }
       const cands = f.analysis.candidates;
       f.all = await Promise.all(cands.map(async c => {
         let r = await ocrCandidate(c);
@@ -182,7 +189,7 @@ function buildGroups() {
   state.groups = new Map();
   for (const f of state.files.filter(f => f.isPdf)) {
     let g = state.groups.get(f.key);
-    if (!g) { g = { key: f.key, folder: f.folder, design: f.design, files: [], items: new Map(), ls: newSettings() }; state.groups.set(f.key, g); }
+    if (!g) { g = { key: f.key, folder: f.folder, design: f.design, files: [], items: new Map(), ls: newSettings(), ref: { on: true, pick: null, colors: null }, logoSel: new Map() }; state.groups.set(f.key, g); }
     g.files.push(f);
     for (const x of f.cands) {
       let it = g.items.get(x.key);
@@ -195,6 +202,60 @@ function buildGroups() {
       it.conf = Math.max(it.conf, x.ocr.score);
     }
   }
+  for (const g of state.groups.values()) g.ref.colors = designColors(g);
+}
+
+// ------------------------------------------------------------ logos
+// Lettering inside a placed-art logo moves with that logo, never on its own.
+function insideArtLogo(f, c) {
+  const xo = new Set(f.analysis.logos.map(l => l.xoNum));
+  const st = f.analysis.streams.get(c.objNum);
+  return xo.has(c.objNum) || (st && st.anc.some(n => xo.has(n)));
+}
+// Everything listed on the Logos tab for a design, merged across sizes.
+function logoItems(g) {
+  const items = new Map();
+  const add = (key, kind, label, f, extra) => {
+    let it = items.get(key);
+    if (!it) { it = { key, kind, label, files: new Set(), on: g.logoSel.has(key) ? g.logoSel.get(key) : kind !== 'low', ...extra }; items.set(key, it); }
+    it.files.add(f.id);
+    return it;
+  };
+  for (const f of g.files) {
+    if (f.error) continue;
+    const mb = f.analysis.mediaBox;
+    for (const L of f.analysis.logos) {
+      const w = (L.box[2] - L.box[0]) / 72, h = (L.box[3] - L.box[1]) / 72;
+      const it = add('ART:' + L.sig, 'art', `Logo · ${w.toFixed(1)} × ${h.toFixed(1)} in`, f, {});
+      if (f.id === state.current || !it.thumbFile) { it.thumbFile = f; it.thumbBox = L.box; }
+    }
+    for (const x of f.cands) {
+      if (!(x.cls === 'text' || x.cls === 'low') || g.items.get(x.key)?.on || insideArtLogo(f, x.c)) continue;
+      const it = add('TXT:' + x.key, x.cls === 'text' ? 'text' : 'low', x.norm || '(unreadable)', f, {});
+      it.sample = x;
+    }
+  }
+  return [...items.values()];
+}
+function sepFor(f) {
+  if (!state.logosOn || f.error) return null;
+  const g = state.groups.get(f.key);
+  const on = (key, kind) => g.logoSel.has(key) ? g.logoSel.get(key) : kind !== 'low';
+  const art = f.analysis.logos.filter(L => on('ART:' + L.sig, 'art')).map(L => L.id);
+  const text = f.cands.filter(x => (x.cls === 'text' || x.cls === 'low') && !g.items.get(x.key)?.on && !insideArtLogo(f, x.c) && on('TXT:' + x.key, x.cls === 'text' ? 'text' : 'low'))
+    .map(x => [x.c.id]);
+  return art.length || text.length ? { art, text } : null;
+}
+// page boxes (PDF points) of the separated logos, in the order they're drawn on top
+function sepBoxes(f) {
+  if (!f.sep) return [];
+  const out = f.sep.art.map(id => f.analysis.logos[id].box);
+  for (const ids of f.sep.text) {
+    let b = null;
+    for (const id of ids) { const p = f.analysis.candidates[id].pageBox; b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[2]), Math.max(b[3], p[3])] : p.slice(); }
+    out.push(b);
+  }
+  return out;
 }
 
 function refreshLive(g) {
@@ -213,7 +274,8 @@ async function rebuild(f) {
   if (f.error) return;
   const ids = removalIds(f);
   f.removed = ids;
-  f.clean = await buildCleanPDF(f.analysis, ids);
+  f.sep = sepFor(f);
+  f.clean = await buildCleanPDF(f.analysis, ids, f.sep);
   f.version++;
   f.views = null;
   try { await verify(f); } catch (e) { console.error(e); f.verify = { ok: false, msg: 'Could not render for checking: ' + e.message }; }
@@ -247,7 +309,7 @@ function boxesFor(f, scale, cvH) {
 async function verify(f) {
   if (!f.verifyOrig) f.verifyOrig = await renderPDF(f.bytes, VERIFY_W);
   const a = f.verifyOrig;
-  if (!f.removed.length) { f.verify = { ok: true, changed: 0 }; return; }
+  if (f.clean === f.bytes) { f.verify = { ok: true, changed: 0 }; return; }
   const b = await renderPDF(f.clean, VERIFY_W);
   const W = a.width, Hh = a.height;
   const da = a.getContext('2d').getImageData(0, 0, W, Hh).data;
@@ -265,7 +327,34 @@ async function verify(f) {
     const d = Math.max(Math.abs(da[p] - db[p]), Math.abs(da[p + 1] - db[p + 1]), Math.abs(da[p + 2] - db[p + 2]), Math.abs(da[p + 3] - db[p + 3]));
     if (d > 40) { if (mask[i]) inside++; else changed++; }
   }
-  f.verify = { ok: changed <= 25, changed, inside };
+  // separated logos must look exactly the same: count changes inside their boxes separately
+  let inLogos = 0;
+  if (f.sep) {
+    const lm = new Uint8Array(W * Hh);
+    for (const b of sepBoxes(f)) {
+      const xa = Math.max(0, Math.floor((b[0] - mb[0]) * scale) - 2), xb = Math.min(W, Math.ceil((b[2] - mb[0]) * scale) + 2);
+      const ya = Math.max(0, Math.floor(Hh - (b[3] - mb[1]) * scale) - 2), yb = Math.min(Hh, Math.ceil(Hh - (b[1] - mb[1]) * scale) + 2);
+      for (let yy = ya; yy < yb; yy++) lm.fill(2, yy * W + xa, yy * W + xb);   // edge band (anti-aliasing differs)
+      for (let yy = ya + 4; yy < yb - 4; yy++) if (xb - 4 > xa + 4) lm.fill(1, yy * W + xa + 4, yy * W + xb - 4);
+    }
+    // The browser's PDF renderer can draw a moved logo's edges one pixel over. A pixel only
+    // counts as changed if no pixel next to it in the original looks like the new one.
+    const near = (i, p) => {
+      const x = i % W, y = (i - x) / W;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= Hh) continue;
+        const q = (yy * W + xx) * 4;
+        if (Math.max(Math.abs(da[q] - db[p]), Math.abs(da[q + 1] - db[p + 1]), Math.abs(da[q + 2] - db[p + 2]), Math.abs(da[q + 3] - db[p + 3])) <= 40) return true;
+      }
+      return false;
+    };
+    for (let i = 0, p = 0; i < lm.length; i++, p += 4) if (lm[i] && !mask[i]) {
+      const d = Math.max(Math.abs(da[p] - db[p]), Math.abs(da[p + 1] - db[p + 1]), Math.abs(da[p + 2] - db[p + 2]), Math.abs(da[p + 3] - db[p + 3]));
+      if (d > 40) { changed--; if (lm[i] === 1 && !near(i, p)) { inLogos++; changed++; } }
+    }
+  }
+  f.verify = { ok: changed <= 25, changed, inside, inLogos };
 }
 
 // ------------------------------------------------------------ flags
@@ -279,12 +368,15 @@ function refreshFlags() {
     for (const f of g.files) {
       f.flags = [];
       if (f.error) { f.flags.push(['bad', `Couldn't process this file (${f.error}). It will be copied to the zip unchanged.`]); continue; }
-      if (f.verify && !f.verify.ok) f.flags.push(['bad', `Pixel check failed: ${f.verify.changed} pixels changed outside the removed text. Review before using.`]);
+      if (f.verify && !f.verify.ok) f.flags.push(['bad', f.verify.inLogos > 25
+        ? `Separating the logos changed how ${f.verify.inLogos} pixels look (a logo may have been partly hidden by its panel or blended with the art behind it). Review it, or switch that logo off on the Logos tab.`
+        : `Pixel check failed: ${f.verify.changed} pixels changed outside the removed text. Review before using.`]);
       if (!f.removed.length) f.flags.push(['warn', 'Nothing will be removed from this file. Check for text the detector missed.']);
       for (const t of f.roleNotes || []) f.flags.push(['warn', t]);
       for (const x of f.cands) if (x.role && x.strength < 2 && g.items.get(x.key)?.on)
         f.flags.push(['warn', `${ROLE_LABEL[x.role]} was found by position only (${x.why}). Check it.`]);
       if (f.lt) for (const t of f.lt.problems) f.flags.push(['warn', 'Live text: ' + t]);
+      for (const fl of refProblems(g, f)) f.flags.push(fl);
       if (g.files.length > 1 && counts.size > 1 && sig(f) !== majority) {
         const mine = f.cands.filter(x => g.items.get(x.key)?.on).map(x => x.norm || '?');
         f.flags.push(['warn', `Removes something different from the other sizes of this design (${mine.join(', ') || 'nothing'}).`]);
@@ -369,13 +461,15 @@ async function select(id) {
   if (!f.views || f.views.width !== width || f.views.version !== f.version) {
     stage.classList.add('loading');
     const orig = f.views && f.views.width === width ? f.views.orig : await renderPDF(f.bytes, width);
-    const clean = f.removed.length ? await renderPDF(f.clean, width) : orig;
+    const clean = f.clean !== f.bytes ? await renderPDF(f.clean, width) : orig;
     if (token !== renderToken) return;
     f.views = { width, version: f.version, orig, clean };
   }
   if (token !== renderToken) return;
   paintStage(f);
   stage.classList.remove('loading');
+  // logo thumbnails are cut from this render: redraw the Logos tab now that it exists
+  if (state.panelTab === 'logos') { const sc = $('#design-panel').scrollTop; renderDesignPanel(f); $('#design-panel').scrollTop = sc; }
 }
 
 function copyCanvas(dst, src) {
@@ -394,18 +488,22 @@ function paintStage(f) {
   svg.setAttribute('preserveAspectRatio', 'none');
   const mb = f.analysis.mediaBox;
   const scale = clean.width / (mb[2] - mb[0]);
-  svg.innerHTML = $('#chk-boxes').checked ? boxesFor(f, scale, clean.height).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/>`).join('') : '';
+  svg.innerHTML = $('#chk-boxes').checked ? boxesFor(f, scale, clean.height).map(([x, y, w, h]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4"/>`).join('')
+    + sepBoxes(f).map(b => `<rect class="logo-box" x="${(b[0] - mb[0]) * scale - 3}" y="${clean.height - (b[3] - mb[1]) * scale - 3}" width="${(b[2] - b[0]) * scale + 6}" height="${(b[3] - b[1]) * scale + 6}" rx="4"/>`).join('') : '';
   const live = $('#cv-live');
   live.width = clean.width; live.height = clean.height;
   live.getContext('2d').clearRect(0, 0, live.width, live.height);
-  if ($('#chk-live').checked && f.lt?.entry) {
-    const token = f.version + ':' + JSON.stringify(f.lt.entry);
+  const g = state.groups.get(f.key);
+  const ref = () => { if ($('#chk-live').checked && g) drawRef(live.getContext('2d'), g, f, scale); };
+  if ($('#chk-live').checked && f.lt?.entry && (f.lt.entry.mkBack || f.lt.entry.mkFront)) {
+    const token = f.version + ':' + JSON.stringify(f.lt.entry) + JSON.stringify(g?.ref.pick) + g?.ref.on;
     live.dataset.token = token;
     paintLivePreview(live, f).then(exact => {
       if (live.dataset.token !== token) return;
+      ref();
       $('#live-note').textContent = exact ? '' : 'Preview uses a stand-in font. Load fonts in the Live text tab for a true preview.';
     });
-  } else $('#live-note').textContent = '';
+  } else { live.dataset.token = ''; ref(); $('#live-note').textContent = ''; }
   applyMode();
 }
 
@@ -439,6 +537,8 @@ function renderDesignPanel(f) {
     <div class="tabs" role="tablist">
       <button role="tab" data-tab="remove" class="${state.panelTab === 'remove' ? 'on' : ''}">Remove</button>
       <button role="tab" data-tab="live" class="${state.panelTab === 'live' ? 'on' : ''}">Live text</button>
+      <button role="tab" data-tab="logos" class="${state.panelTab === 'logos' ? 'on' : ''}">Logos</button>
+      <button role="tab" data-tab="ref" class="${state.panelTab === 'ref' ? 'on' : ''}">Color ref</button>
     </div>
     <div id="tab-body"></div>`;
   const body = panel.querySelector('#tab-body');
@@ -450,7 +550,13 @@ function renderDesignPanel(f) {
       <p class="meta" style="margin-top:12px">Switches apply to every size of this design.</p>`;
     body.querySelectorAll('input[data-key]').forEach(inp => inp.addEventListener('change', () => toggleItem(g, inp.dataset.key, inp.checked)));
   } else if (f.error) {
-    body.innerHTML = '<div class="empty">This file couldn\'t be read, so no live text can be planned for it.</div>';
+    body.innerHTML = '<div class="empty">This file couldn\'t be read, so nothing can be planned for it.</div>';
+  } else if (state.panelTab === 'logos') {
+    const items = logoItems(g);
+    for (const it of items) it.thumb = logoThumb(it);
+    renderLogosPanel(body, g, f, state, items, on => setLogos(on), (key, on) => { g.logoSel.set(key, on); rebuildDesigns([g]); });
+  } else if (state.panelTab === 'ref') {
+    renderRefPanel(body, g, f, () => extrasChanged());
   } else {
     renderLivePanel(body, g, f, (all, fontsOnly) => liveChanged(g, all, fontsOnly));
   }
@@ -480,6 +586,38 @@ function liveChanged(g, all, fontsOnly) {
   renderFileFlags(f);
   if (f.views) paintStage(f);
   if (all) $('#status').textContent = `Live text settings copied to ${groups.length} designs`;
+}
+
+function logoThumb(it) {
+  if (it.sample) return thumbnail(it.sample.c, it.sample.ocr.rot || 0);
+  const f = it.thumbFile, v = f && f.views && f.views.orig;
+  if (!v) return '';
+  const mb = f.analysis.mediaBox, s = v.width / (mb[2] - mb[0]), b = it.thumbBox;
+  const x = (b[0] - mb[0]) * s, y = v.height - (b[3] - mb[1]) * s, w = (b[2] - b[0]) * s, h = (b[3] - b[1]) * s;
+  if (w < 2 || h < 2) return '';
+  const k = Math.min(1, 172 / w, 56 / h), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+  c.getContext('2d').drawImage(v, x, y, w, h, 0, 0, c.width, c.height);
+  return c.toDataURL('image/png');
+}
+async function rebuildDesigns(groups) {
+  $('#status').textContent = 'Updating…';
+  $('#btn-download').disabled = true;
+  await pool(groups.flatMap(g => g.files), 3, rebuild);
+  refreshFlags(); renderSummary(); renderSelect();
+  $('#btn-download').disabled = false;
+  $('#status').textContent = '';
+  select(state.current);
+}
+function setLogos(on) { state.logosOn = on; rebuildDesigns([...state.groups.values()]); }
+function extrasChanged() {
+  refreshFlags(); renderSummary(); renderSelect();
+  const f = state.files[state.current];
+  const scroll = $('#design-panel').scrollTop;
+  renderDesignPanel(f);
+  $('#design-panel').scrollTop = scroll;
+  renderFileFlags(f);
+  if (f.views) paintStage(f);
 }
 
 function itemRow(g, it) {
@@ -520,8 +658,21 @@ async function download() {
   // live text manifest + Illustrator script, at the top of the folder structure
   const tops = new Set(state.files.map(f => f.path.includes('/') ? f.path.split('/')[0] : ''));
   const base = tops.size === 1 && [...tops][0] ? [...tops][0] + '/' : '';
-  const entries = state.files.filter(f => f.isPdf && !f.error && f.lt?.entry && (f.lt.entry.mkBack || f.lt.entry.mkFront))
-    .map(f => ({ path: f.path.slice(base.length), ...f.lt.entry }));
+  const entries = [];
+  for (const f of state.files) {
+    if (!f.isPdf || f.error) continue;
+    const g = state.groups.get(f.key);
+    const text = f.lt?.entry && (f.lt.entry.mkBack || f.lt.entry.mkFront) ? f.lt.entry : null;
+    const ref = refEntry(g, f);
+    const mb = f.analysis.mediaBox;
+    const boxes = sepBoxes(f).map(b => [(b[0] - mb[0]) / 72, (mb[3] - b[3]) / 72, (b[2] - b[0]) / 72, (b[3] - b[1]) / 72].map(v => +v.toFixed(3)));
+    if (!text && !ref && !boxes.length) continue;
+    const e = text ? { ...text } : { mkBack: false, mkFront: false, sku: f.lt?.det?.sku || '', size: f.size || '' };
+    e.artboard = e.artboard || { w: +((mb[2] - mb[0]) / 72).toFixed(3), h: +((mb[3] - mb[1]) / 72).toFixed(3) };
+    if (ref) e.ref = ref;
+    if (boxes.length) e.logos = { count: boxes.length, boxes };
+    entries.push({ path: f.path.slice(base.length), ...e });
+  }
   if (entries.length) {
     const manifest = { tool: 'Print File Text Remover', version: 1, created: new Date().toISOString(), files: entries };
     zip.file(base + '_live_text_manifest.json', JSON.stringify(manifest, null, 1));

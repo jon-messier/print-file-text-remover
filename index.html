@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-11-20 · release 11</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-11-30 · release 13</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -44,7 +44,7 @@
       <ul>
         <li><b>Removed automatically:</b> the player name and the back and front numbers, whatever they say (NAME, PLAYER, a real last name, 00, 26…), in block, sans, serif or script lettering, plus their outlines. They're found by reading the lettering, by where it sits (the name is the word next to the back number), and by the front/back number pair.</li>
         <li><b>Kept by default:</b> any other lettering (team names, logo text, wording that appears more than once on the garment). It's listed for each design so you can switch it on.</li>
-        <li>Removed paths are deleted outright. Clip groups, artwork and everything else stay exactly as they were.</li>
+        <li>Removed paths are deleted outright. Clip groups, artwork and everything else stay exactly as they were (unless you separate logos on the Logos tab).</li>
         <li>Sizes of the same design (e.g. <code>SM_109433.1_YS</code>, <code>.2_YM</code>, … or reversible <code>SM_111042_1_inner</code>, <code>_2_inner</code>, …) share one set of choices. If one size can't be read, its lettering is matched to the other sizes.</li>
       </ul>
     </details>
@@ -121,6 +121,8 @@
       <a href="#h-load">1. Load the print files</a>
       <a href="#h-review">2. Review what's removed</a>
       <a href="#h-live">3. Set up the live text</a>
+      <a href="#h-ref">3b. Reference color swatch</a>
+      <a href="#h-logos">3c. Separate logos (experimental)</a>
       <a href="#h-download">4. Download the zip</a>
       <p class="toc-group">In Illustrator</p>
       <a href="#h-batch">5. Build the live text</a>
@@ -219,6 +221,32 @@
   <p><b>Use these fonts &amp; placement for every design</b> copies fonts, the Make ticks, placement and alignment to all designs. Each design keeps its own colors and stroke weights.</p>
 </section>
 
+<section id="h-ref">
+  <h3>3b. Reference color swatch</h3>
+  <p>Every finished file gets a 2 × 2 in square in its main color, with the swatch name just above it in Myriad Pro Regular, black (e.g. <b>KELLY GREEN</b>), for production to check the color match. It's set on the <b>Color ref</b> tab.</p>
+  <p><b>Who makes it:</b> the site only works out the swatch and the spot (and shows a preview). The square and label themselves are built in Illustrator by <code>LiveTextBatch.jsx</code>, on a <b>Color reference</b> layer, using the file's own swatch of that name.</p>
+  <ul>
+    <li><b>Detected automatically:</b> the swatch covering the most of the garment (inside the cut lines, all sizes of the design together). Black, white, gradients and images are skipped, so a black jersey gets its next color.</li>
+    <li><b>Placed automatically:</b> in the most open empty space on each size, as far as possible from every cut line. Sizes don't need to match.</li>
+    <li><b>Override:</b> pick any swatch in the file, any stock swatch, or <b>Custom color…</b> (your own name and CMYK values). The label follows the name.</li>
+    <li><b>Flagged:</b> when the most-used color isn't a named swatch (plain RGB from the vendor, a custom color or an export error), nothing is filled in until you pick one; and when a file has less than 0.5 in of empty space around the square.</li>
+  </ul>
+  <p class="tip">Untick <b>Add the 2 × 2 in reference swatch</b> to leave it out for a design.</p>
+</section>
+
+<section id="h-logos">
+  <h3>3c. Separate logos (experimental)</h3>
+  <p>Logos sit inside the panel's clip groups in the vendor's files. With <b>Separate logos</b> switched on (Logos tab), each logo is taken out of its panel and clip group and put on top of everything else, exactly as it looked, so it can be moved or resized in Illustrator. It stays flat artwork.</p>
+  <ul>
+    <li><b>Artwork logos:</b> crests, emblems and logo art placed on a panel. Every piece of the logo moves together.</li>
+    <li><b>Text logos:</b> team lettering such as SWARM or PANTHERS. Anything you switched on in the Remove tab is personalization and is never treated as a logo; the rest of the lettering counts as logo.</li>
+    <li><b>Possible text, low confidence:</b> off by default; usually background art.</li>
+    <li>Each logo has its own switch, for all sizes of the design. Blue dashed boxes in the picture show what's separated.</li>
+    <li>The pixel check makes sure the separated logos look exactly as before. If a logo was partly hidden by its panel's edge, the file is flagged.</li>
+  </ul>
+  <p class="tip">In Illustrator the logos end up on their own <b>Logos</b> layer, above the artwork.</p>
+</section>
+
 <section id="h-download">
   <h3>4. Download the zip</h3>
   <ol>
@@ -226,7 +254,7 @@
     <li>Unzip it. Inside you'll find:
       <ul>
         <li>the cleaned PDFs, in the same folders as you loaded them;</li>
-        <li><code>_live_text_manifest.json</code>: the live text plan the script reads (don't edit or move it);</li>
+        <li><code>_live_text_manifest.json</code>: the plan the script reads: live text, reference swatch and logos (don't edit or move it);</li>
         <li><code>LiveTextBatch.jsx</code> and <code>SwitchOpenDocsToCMYK.jsx</code>.</li>
       </ul>
     </li>
@@ -246,7 +274,7 @@
         <li><b>Delete each PDF after its .ai is saved</b> (off): leave off unless you're sure.</li>
       </ul>
     </li>
-    <li>Wait. Each PDF opens, gets its NAME / 00 text (one text object per line with the Fill › Stroke › Fill appearance), is saved as <code>.ai</code> next to the PDF and closes.</li>
+    <li>Wait. Each PDF opens, gets its NAME / 00 text (one text object per line with the Fill › Stroke › Fill appearance), its reference swatch (<b>Color reference</b> layer) and, if separated, its logos moved to a <b>Logos</b> layer. It's saved as <code>.ai</code> next to the PDF and closes.</li>
     <li>Read the summary at the end. Details for every file are in <code>LiveTextBatch_log.txt</code> in the folder.</li>
   </ol>
   <p class="tip">The files are still in RGB at this point. That's expected; step 6 fixes it.</p>
@@ -258,7 +286,7 @@
   <ol>
     <li>Choose <b>File › Open</b>, select all the new <code>.ai</code> files and click <b>Open</b>.</li>
     <li>Choose <b>File › Scripts › Other Script…</b> and pick <code>SwitchOpenDocsToCMYK.jsx</code>. Confirm.</li>
-    <li>Each RGB file is switched to CMYK, saved and closed. Files already in CMYK are closed unchanged. The default swatches Illustrator adds during the switch are removed again.</li>
+    <li>Each RGB file is switched to CMYK, saved and closed. Files already in CMYK are closed unchanged. The default swatches Illustrator adds during the switch are removed again, and the reference swatch label is set to plain K 100 black.</li>
     <li>Anything that didn't switch stays open and is listed at the end.</li>
   </ol>
 </section>
@@ -271,7 +299,8 @@
     <li>No leftover vendor lettering or outlines around the new text.</li>
     <li>NAME and 00 are live text with Fill › Stroke › Fill in the Appearance panel.</li>
     <li>Colors use the file's swatches (no duplicate swatches with the same name).</li>
-    <li>Team names and logos are untouched.</li>
+    <li>Team names and logos are untouched (or on the Logos layer, if separated).</li>
+    <li>The reference square is in empty space, in the right swatch, labeled in Myriad Pro.</li>
   </ul>
 </section>
 
@@ -284,6 +313,10 @@
     <dt>Pixel check failed</dt><dd>Something outside the removed lettering changed. Don't use that file without a close look.</dd>
     <dt>Couldn't process this file</dt><dd>The PDF couldn't be read. It's copied to the zip unchanged; handle it by hand.</dd>
     <dt>No measured placement / no preset</dt><dd>The SKU or size has no standard position. Use <b>Where vendor's text was</b>, or ask for the SKU to be measured.</dd>
+    <dt>Reference color: the most-used color isn't a named swatch</dt><dd>The vendor used plain RGB or a custom color. Pick the swatch (or a custom color) on the Color ref tab.</dd>
+    <dt>Reference color: only … in of empty space</dt><dd>The square fits, but close to a cut line. Check it in Illustrator.</dd>
+    <dt>Separating the logos changed how … pixels look</dt><dd>A logo was partly hidden by its panel or blended with the art behind it. Look at it, or switch that logo off on the Logos tab.</dd>
+    <dt>Logo … wasn't where the web page expected</dt><dd>(LiveTextBatch log) The logos are still separated and on top of the artwork, just not moved to the Logos layer. Move them by hand.</dd>
     <dt>Pick a font / pick a fill color</dt><dd>Live text can't be built until it's set on the Live text tab.</dd>
     <dt>Vendor's … isn't a production swatch</dt><dd>The vendor used a plain RGB or CMYK color, so your color from the Live text tab is used instead.</dd>
   </dl>
@@ -312,6 +345,8 @@
     <dt>Personalization</dt><dd>The player name, back number and front number.</dd>
     <dt>Live text</dt><dd>Editable Illustrator text (NAME / 00) that replaces the vendor's flattened lettering.</dd>
     <dt>Manifest</dt><dd><code>_live_text_manifest.json</code>, the plan the site writes and LiveTextBatch reads.</dd>
+    <dt>Reference swatch</dt><dd>The 2 × 2 in square in the garment's main color, with its name above it, used to check color matching. Built by LiveTextBatch.jsx in its own Color reference layer.</dd>
+    <dt>Separated logo</dt><dd>A logo taken out of its panel's clip group and put on top of everything, unchanged.</dd>
     <dt>Flag</dt><dd>A note that a file needs a look. Files without flags matched every check.</dd>
   </dl>
 </section>
@@ -321,7 +356,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=18"></script>
-<script type="module" src="js/app.js?v=18"></script>
+<script src="js/help.js?v=20"></script>
+<script type="module" src="js/app.js?v=20"></script>
 </body>
 </html>

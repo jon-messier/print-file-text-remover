@@ -12,6 +12,8 @@
     Documents that are already CMYK are left exactly as they are (closed without saving).
     Anything that doesn't switch is left open and listed at the end.
 
+    The reference swatch label is set to plain K 100 black after the switch.
+
     Switching colour mode makes Illustrator load its default swatches. This script
     notes the swatches and swatch groups each document had before the switch and
     removes only the ones the switch added (they are new, so nothing uses them).
@@ -45,6 +47,23 @@
         return removed;
     }
 
+    // The reference swatch label (LiveTextBatch.jsx, "Color reference" layer) is made while the
+    // file is still RGB; once the document is CMYK make it plain process black (K 100).
+    function blackLabels(doc) {
+        var n = 0;
+        for (var li = 0; li < doc.layers.length; li++) {
+            var lay = doc.layers[li];
+            if (lay.name !== "Color reference") continue;
+            var wasLocked = lay.locked; lay.locked = false;
+            for (var t = 0; t < lay.textFrames.length; t++) {
+                var k = new CMYKColor(); k.cyan = 0; k.magenta = 0; k.yellow = 0; k.black = 100;
+                try { lay.textFrames[t].textRange.characterAttributes.fillColor = k; n++; } catch (e) {}
+            }
+            lay.locked = wasLocked;
+        }
+        return n;
+    }
+
     var ok = 0, failed = [], cleaned = 0, already = 0;
     for (var d = 0; d < docs.length; d++) {
         var doc = docs[d], name = "";
@@ -63,6 +82,7 @@
             app.redraw();
             if (doc.documentColorSpace === DocumentColorSpace.CMYK) {
                 cleaned += removeAdded(doc, swBefore, grBefore);
+                blackLabels(doc);
                 doc.save();
                 doc.close(SaveOptions.DONOTSAVECHANGES);
                 ok++;
