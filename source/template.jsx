@@ -204,7 +204,10 @@
         // Like SG swatch example.ai: the swatch name in Myriad Pro Regular (K 100), centred
         // just above a 2 x 2 in square in the most-used swatch, in the empty spot the web page
         // picked. Own layer, on top.
-        if (result.ref) placeRef(result.ref);
+        if (result.ref) {
+            try { placeRef(result.ref); }
+            catch (e) { warnings.push("reference swatch: " + e.message + " Check the Color reference layer."); log("reference swatch error: " + e.message); }
+        }
         function placeRef(R) {
             var col = null;
             try {
@@ -218,20 +221,33 @@
             var sq = lay.pathItems.rectangle(top, left, S, S);
             sq.name = "Reference swatch";
             sq.filled = true; sq.fillColor = col; sq.stroked = false;
-            var tf = lay.textFrames.pointText([left + S / 2, top + R.baselinePt]);
+            // The label is built one step at a time, always through a fresh tf.textRange (a text
+            // range kept in a variable goes stale once the text is changed, and writing to a stale
+            // one made Illustrator fail and then crash on long names like COLUMBIA BLUE).
+            // Size is settled while the text is still left-aligned at the left edge of the square,
+            // and only then centred.
+            var tf = lay.textFrames.pointText([left, top + R.baselinePt]);
             tf.name = "Reference label";
             tf.contents = R.label;
-            var ca = tf.textRange.characterAttributes;
-            try { ca.textFont = app.textFonts.getByName(R.font); }
+            try { tf.textRange.characterAttributes.textFont = app.textFonts.getByName(R.font); }
             catch (e) { warnings.push("Myriad Pro Regular isn't installed: the reference label uses another font."); }
-            ca.size = R.fontPt;
+            tf.textRange.characterAttributes.size = R.fontPt;
+            app.redraw();
+            var w = tf.width;
+            if (isFinite(w) && w > S) {                                  // long names: fit the label to the square's width
+                var fit = Math.floor(R.fontPt * S / w * 100) / 100;
+                fit = Math.max(6, Math.min(R.fontPt, fit));
+                tf.textRange.characterAttributes.size = fit;
+                app.redraw();
+                log("reference label: " + R.label + " fitted to " + fit + " pt");
+            }
             var k100;
             if (doc.documentColorSpace === DocumentColorSpace.CMYK) { k100 = new CMYKColor(); k100.black = 100; }
             else { k100 = new RGBColor(); k100.red = 0; k100.green = 0; k100.blue = 0; }  // set to K 100 by SwitchOpenDocsToCMYK.jsx
-            ca.fillColor = k100;
-            tf.textRange.paragraphAttributes.justification = Justification.CENTER;
-            var gb = tf.geometricBounds, w = gb[2] - gb[0];
-            if (w > S) ca.size = R.fontPt * S / w;                       // long names: keep the label within the square's width
+            tf.textRange.characterAttributes.fillColor = k100;
+            // centre it over the square by moving the frame (no change to the text itself)
+            var gb = tf.geometricBounds;
+            tf.translate(left + S / 2 - (gb[0] + gb[2]) / 2, 0);
             log("reference swatch: " + R.swatch.name + " at " + R.x + "," + R.y + " in");
         }
         return doc;
@@ -260,8 +276,8 @@
             progText.text = (i + 1) + " / " + ENTRIES.length + "  " + entry.path;
             progBar.value = i; prog.update();
             log("--- " + entry.path + " (" + entry.sku + " " + entry.size + ")" + (entry.logos ? " · " + entry.logos.count + " logos" : "") + (entry.ref ? " · ref " + entry.ref.swatch.name : ""));
+            if (SKIP_EXISTING && aiFile.exists) { skipped++; log("skipped: .ai exists"); continue; }   // before the PDF check: its PDF may have been deleted
             if (!pdf.exists) { failed.push(entry.path + ": file not found"); log("missing"); continue; }
-            if (SKIP_EXISTING && aiFile.exists) { skipped++; log("skipped: .ai exists"); continue; }
             var doc = null, warnings = [];
             try {
                 doc = app.open(pdf);

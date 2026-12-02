@@ -1,6 +1,6 @@
 // "Logos" and "Color ref" tabs: separating logos out of their clip groups, and the
 // 2 x 2 in reference swatch.
-import { LIBRARY, specCSS, cmykToCSS } from './livetext.js?v=20';
+import { LIBRARY, specCSS, cmykToCSS } from './livetext.js?v=21';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LIB = Object.fromEntries(LIBRARY.map(l => [l.name, l]));
