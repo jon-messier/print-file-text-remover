@@ -661,15 +661,25 @@ export async function analyzePDF(bytes) {
     }
     const firstPaint = st.shapes.find(sh => !sh.clip);
     const firstClip = st.shapes.find(sh => sh.clip);
-    let rectClip = null;
-    // art boxes follow the curves themselves (not their control points), so the clip must really contain them
-    const tol = art ? Math.max(0.5, 0.002 * Math.max(art[2] - art[0], art[3] - art[1])) : 0;
-    if (firstClip && firstClip.isRect && (!firstPaint || firstClip.idx < firstPaint.idx) && art &&
-        firstClip.bbox[0] <= art[0] + tol && firstClip.bbox[1] <= art[1] + tol && firstClip.bbox[2] >= art[2] - tol && firstClip.bbox[3] >= art[3] - tol)
-      rectClip = [firstClip.rangeStart, firstClip.rangeEnd];
+    // The vendor wraps each placed piece of art in a rectangle clip the size of the art (its
+    // artboard), drawn before anything else. That wrapper is the logo signature. Sometimes the
+    // rectangle trims a hair off the art: it's still the wrapper, but then it isn't a no-op,
+    // so it is kept when the logo is separated (stripping it would show the trimmed hair).
+    let wrapper = false, rectClip = null;
     const xo = st.obj;
+    const bbArr = doc.resolve(xo.dict && xo.dict.get('BBox'));
+    if (firstClip && firstClip.isRect && (!firstPaint || firstClip.idx < firstPaint.idx) && art) {
+      const big = Math.max(art[2] - art[0], art[3] - art[1]);
+      const near = (b, tol) => [0, 1, 2, 3].every(i => Math.abs(firstClip.bbox[i] - b[i]) <= tol);
+      const bb = bbArr ? bbArr.map(v => doc.resolve(v)) : null;
+      wrapper = near(art, 0.03 * big) || (bb && near(bb, 0.03 * big));
+      // art boxes follow the curves themselves (not their control points), so a no-op clip must really contain them
+      const tol = Math.max(0.5, 0.002 * big);
+      if (wrapper && firstClip.bbox[0] <= art[0] + tol && firstClip.bbox[1] <= art[1] + tol && firstClip.bbox[2] >= art[2] - tol && firstClip.bbox[3] >= art[3] - tol)
+        rectClip = [firstClip.rangeStart, firstClip.rangeEnd];
+    }
     const fm = doc.resolve(xo.dict && xo.dict.get('Matrix'));
-    summaries.set(num, { art, nf, sig: nf + ':' + hash(parts.join(',')), rectClip, formM: fm ? fm.map(v => doc.resolve(v)) : null });
+    summaries.set(num, { art, nf, sig: nf + ':' + hash(parts.join(',')), wrapper, rectClip, formM: fm ? fm.map(v => doc.resolve(v)) : null });
   }
 
   // Placed artwork inside a garment panel = a logo: a form wrapped in a rectangle clip around
@@ -681,7 +691,7 @@ export async function analyzePDF(bytes) {
     if (!panel) return;
     for (const x of st.xobjs) {
       const k = x.xoNum != null && summaries.get(x.xoNum);
-      if (!k || !k.rectClip || !k.art || !k.nf) continue;
+      if (!k || !k.wrapper || !k.art || !k.nf) continue;
       const full = mul(k.formM ? mul(k.formM, x.m) : x.m, st.ctm);
       const box = boxThrough(k.art, full);
       const a = areaB(box), inter = areaB(interB(box, panel));
@@ -771,7 +781,7 @@ export async function buildCleanPDF(analysis, removeIds, sep = null) {
     const L = analysis.logos[id];
     const st = streams.get(L.parent);
     del(L.parent, L.doRange[0], L.doRange[1]);                       // out of the panel
-    if (L.rectClip) del(L.xoNum, L.rectClip[0], L.rectClip[1]);      // its own box-shaped clip does nothing: drop it
+    if (L.rectClip) del(L.xoNum, L.rectClip[0], L.rectClip[1]);      // its own box-shaped clip does nothing: drop it (kept if it trims the art)
     const alias = 'LgXO' + xoAdd.size;
     const xd = st.res && doc.resolve(st.res.get('XObject'));
     xoAdd.set(alias, xd.get(L.name));
