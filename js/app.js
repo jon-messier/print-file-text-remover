@@ -1,9 +1,9 @@
-import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=21';
-import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=21';
-import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=21';
-import { fileSpec } from './livetext.js?v=21';
-import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=21';
-import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts } from './livepanel.js?v=21';
+import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=22';
+import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=22';
+import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=22';
+import { fileSpec } from './livetext.js?v=22';
+import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=22';
+import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=22';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
@@ -558,7 +558,20 @@ function renderDesignPanel(f) {
   } else if (state.panelTab === 'ref') {
     renderRefPanel(body, g, f, () => extrasChanged());
   } else {
-    renderLivePanel(body, g, f, (all, fontsOnly) => liveChanged(g, all, fontsOnly));
+    try {
+      renderLivePanel(body, g, f, (all, fontsOnly) => liveChanged(g, all, fontsOnly));
+    } catch (e) {
+      // never leave the tab blank: say so, and offer a way out
+      console.error('Live text panel', e);
+      body.innerHTML = `<div class="flag bad" style="margin-top:12px">The Live text settings couldn't be shown (${esc(e.message)}).</div>
+        <p class="meta">Resetting puts this browser's saved Live text settings (fonts, colors, stroke weights) back to the defaults for every design in this batch.</p>
+        <button class="btn small" id="lt-reset">Reset Live text settings</button>`;
+      body.querySelector('#lt-reset').onclick = () => {
+        resetDefaults();
+        for (const gg of state.groups.values()) gg.ls = newSettings();
+        liveChanged(g, true, false);
+      };
+    }
   }
   panel.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { state.panelTab = b.dataset.tab; renderDesignPanel(state.files[state.current]); paintStage(state.files[state.current]); }));
   panel.querySelectorAll('.size').forEach(s => s.addEventListener('click', () => select(+s.dataset.id)));

@@ -1,7 +1,7 @@
 // Live text: works out, for each print file, exactly what LiveTextBuilder v12 would build
 // (SKU/size detection, presets, stacking, front alignment), and where. The Illustrator
 // batch script reads the resulting manifest and builds the real text.
-import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=21';
+import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=22';
 
 export { LIBRARY };
 export const PT = 72;
@@ -112,7 +112,7 @@ export function specLabel(s) {
   if (!s || s.kind === 'none') return 'None';
   if (s.kind === 'lib') return s.name;
   if (s.kind === 'swatch') return s.name + ' (file swatch)';
-  if (s.kind === 'cmyk') return `C${s.v[0]} M${s.v[1]} Y${s.v[2]} K${s.v[3]}`;
+  if (s.kind === 'cmyk') return Array.isArray(s.v) ? `C${s.v[0]} M${s.v[1]} Y${s.v[2]} K${s.v[3]}` : 'CMYK (missing values)';
   return '?';
 }
 // Screen preview of a CMYK ink mix: each ink filters the light like real process inks

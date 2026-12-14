@@ -1,5 +1,5 @@
 // "Live text" tab of the design panel + font access + preview drawing.
-import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=21';
+import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=22';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS_KEY = 'ltb-web-defaults-v1';
@@ -12,15 +12,33 @@ function saveDefaults(ls) {
       name: ls.name, number: ls.number, front: ls.front, styleFrom: ls.styleFrom }));
   } catch {}
 }
+// A colour setting the panel and the script can use; anything else falls back to the default.
+export function validSpec(s, allowNone) {
+  if (!s || typeof s !== 'object') return false;
+  if (s.kind === 'none') return !!allowNone;
+  if (s.kind === 'lib' || s.kind === 'swatch') return typeof s.name === 'string' && s.name.length > 0;
+  if (s.kind === 'cmyk') return Array.isArray(s.v) && s.v.length === 4 && s.v.every(x => typeof x === 'number' && isFinite(x));
+  return false;
+}
+function mergeStyle(target, saved) {
+  if (!saved || typeof saved !== 'object') return;
+  for (const [k, v] of Object.entries(saved)) {
+    if (k === 'fill' && !validSpec(v, false)) continue;
+    if (k === 'stroke' && !validSpec(v, true)) continue;
+    if (k === 'sw' && !(typeof v === 'number' && isFinite(v) && v >= 0)) continue;
+    target[k] = v;
+  }
+}
 export function newSettings() {
   const d = loadDefaults();
   const ls = defaultSettings(d);
-  if (d.name) Object.assign(ls.name, d.name);
-  if (d.number) Object.assign(ls.number, d.number);
-  if (d.front) Object.assign(ls.front, d.front);
-  if (d.styleFrom) ls.styleFrom = d.styleFrom;
+  mergeStyle(ls.name, d.name);
+  mergeStyle(ls.number, d.number);
+  mergeStyle(ls.front, d.front);
+  if (d.styleFrom === 'mine' || d.styleFrom === 'vendor') ls.styleFrom = d.styleFrom;
   return ls;
 }
+export function resetDefaults() { try { localStorage.removeItem(LS_KEY); } catch {} }
 
 // ------------------------------------------------------------ fonts (Chrome Local Font Access)
 export const fonts = { list: null, byPs: new Map(), families: new Map(), faces: new Map(), error: '' };
@@ -196,7 +214,11 @@ export function renderLivePanel(el, g, f, onChange) {
   const takeOver = () => {
     if (!vendor) return;
     for (const [t, sh] of [[ls.name, shownName], [ls.number, shownNum], [ls.front, shownFront]]) {
-      for (const k of ['fill', 'stroke']) { const v = { ...sh[k] }; delete v.v; t[k] = v; }
+      for (const k of ['fill', 'stroke']) {
+        const v = { ...sh[k] };
+        if (v.kind === 'lib' || v.kind === 'swatch') delete v.v;   // preview-only values; a CMYK colour's v IS the colour
+        t[k] = v;
+      }
       t.sw = sh.sw;
     }
     ls.styleFrom = 'mine';

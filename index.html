@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-02 · release 14</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-14 · release 15</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -331,6 +331,7 @@
     <dt>Something that should stay was removed</dt><dd>Switch it off on the Remove tab. Changes apply to all sizes of the design.</dd>
     <dt>Sizes of one order show up as separate designs</dt><dd>The file names don't follow the vendor pattern. Rename them to match (<code>ORDER.1_SIZE</code>, <code>ORDER.2_SIZE</code>…) and load again.</dd>
     <dt>"Font … is not installed on this computer"</dt><dd>Install the font on the Mac running Illustrator, then run LiveTextBatch again with <b>Skip files that already have an .ai</b> on.</dd>
+    <dt>The Live text tab is blank, or shows "settings couldn't be shown"</dt><dd>Click <b>Reset Live text settings</b> on the tab. That puts this browser's saved fonts, colors and stroke weights back to the defaults. (Release 14 and earlier could save a broken color after changing a detected CMYK color; fixed in Release 15.)</dd>
     <dt>Illustrator crashed partway through LiveTextBatch</dt><dd>Reopen Illustrator and run LiveTextBatch again on the same folder with <b>Skip files that already have an .ai</b> on; finished files are skipped. Send the folder and <code>LiveTextBatch_log.txt</code> in if it happens again: the log's last lines show the step it stopped at.</dd>
     <dt>The script says no manifest was found</dt><dd>Choose the top of the unzipped folder, where <code>_live_text_manifest.json</code> is.</dd>
     <dt>Files are still RGB</dt><dd>Run step 6 on files you opened yourself with File › Open. It doesn't work on files a script opened.</dd>
@@ -358,7 +359,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=21"></script>
-<script type="module" src="js/app.js?v=21"></script>
+<script src="js/help.js?v=22"></script>
+<script type="module" src="js/app.js?v=22"></script>
 </body>
 </html>
