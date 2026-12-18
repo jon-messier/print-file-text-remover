@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-14 · release 16</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-18 · release 17</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -202,7 +202,11 @@
     <li>Pick the font for the name and the number. Fonts are remembered for next time.</li>
   </ol>
   <h4>Make</h4>
-  <p>Tick <b>Back name</b>, <b>Back number</b> and <b>Front number</b> for the lines you want. Unticking one only skips that line; everything else stays in exactly the same position.</p>
+  <p>Tick <b>Back name</b>, <b>Back number</b> and <b>Front number</b> for the lines you want.</p>
+  <ul>
+    <li><b>No back name:</b> the gap is set to 0 and the number moves up to where the name would have started.</li>
+    <li><b>No back number</b> or <b>no front number:</b> that line is skipped; everything else stays where it was.</li>
+  </ul>
   <h4>Colors</h4>
   <ul>
     <li><b>Match vendor file</b> (default): fill, stroke and stroke weight are copied from the vendor's lettering in each file, and the dropdowns show what was detected.</li>
@@ -212,7 +216,7 @@
   <h4>Back placement</h4>
   <ul>
     <li><b>Script default</b>: the measured standard position for the SKU and size.</li>
-    <li><b>Where vendor's text was</b>: lines the text up with the vendor's name and number, in the vendor's order.</li>
+    <li><b>Where vendor's text was</b>: the 00 starts where the vendor's back number started, centered on it. The name goes above or below it in the vendor's order, with the vendor's spacing (a gap you type in still wins). Files without a name on the back work the same way.</li>
     <li><b>Sizes &amp; stacking</b>: name height, number height, gap, and whether the name sits above or below the number. Leave them blank for the SKU standard.</li>
   </ul>
   <h4>Front number</h4>
@@ -336,7 +340,7 @@
     <dt>The script says no manifest was found</dt><dd>Choose the top of the unzipped folder, where <code>_live_text_manifest.json</code> is.</dd>
     <dt>Files are still RGB</dt><dd>Run step 6 on files you opened yourself with File › Open. It doesn't work on files a script opened.</dd>
     <dt>Preview colors look slightly different from Illustrator</dt><dd>The preview is an on-screen approximation. The real color always comes from the swatch in the file.</dd>
-    <dt>Text sits in the wrong place</dt><dd>Check the SKU shown on the Live text tab. Try <b>Where vendor's text was</b>, or adjust Sizes &amp; stacking.</dd>
+    <dt>Text sits in the wrong place</dt><dd>Check the SKU shown on the Live text tab, and on the Remove tab check that <b>Back number</b> and <b>Front number</b> point at the right lettering (the back number is the bigger one). Try <b>Where vendor's text was</b>, or adjust Sizes &amp; stacking.</dd>
   </dl>
 </section>
 
@@ -359,7 +363,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=23"></script>
-<script type="module" src="js/app.js?v=23"></script>
+<script src="js/help.js?v=24"></script>
+<script type="module" src="js/app.js?v=24"></script>
 </body>
 </html>

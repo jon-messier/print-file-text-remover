@@ -1,7 +1,7 @@
 // Live text: works out, for each print file, exactly what LiveTextBuilder v12 would build
 // (SKU/size detection, presets, stacking, front alignment), and where. The Illustrator
 // batch script reads the resulting manifest and builds the real text.
-import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=23';
+import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=24';
 
 export { LIBRARY };
 export const PT = 72;
@@ -195,6 +195,17 @@ export function fileSpec(f, ls) {
     vendorBelow = r === 180 ? nameHigher : !nameHigher;
   }
   if (ls.backPlacement === 'vendor' && ls.sizes.below == null && vendorBelow != null) sz.below = vendorBelow;
+  // "Where vendor's text was" with both found: keep the vendor's spacing between name and number
+  // (unless a gap was typed in)
+  let vendorGap = null;
+  if (roles.name && roles.back) {
+    const nb = visBox(roles.name), bb = visBox(roles.back);
+    const g = Math.max(nb[1] - bb[3], bb[1] - nb[3]) / PT;             // space between the two boxes, inches
+    if (g >= 0 && g <= 3) vendorGap = +g.toFixed(3);
+  }
+  if (ls.backPlacement === 'vendor' && ls.sizes.gap == null && vendorGap != null) sz.gap = vendorGap;
+  // No back name: no name slot and no gap, so the number moves up to where the name would start.
+  if (!ls.makeName) { sz.nameH = 0; sz.gap = 0; }
   const fStd = p ? p.fH : (/[YG]$/.test(det?.sku || '') ? 3 : 4);
   const fH = ls.sizes.fH ?? fStd;
 
@@ -203,11 +214,23 @@ export function fileSpec(f, ls) {
   if (ls.makeName || ls.makeNumber) {
     let x, top, rot = p ? p.rot : 0, from;
     if (ls.backPlacement === 'vendor' && (roles.name || roles.back)) {
-      const boxes = [roles.name, roles.back].filter(Boolean).map(visBox);
-      const u = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
-      if (!p && roles.name) rot = roles.name.ocr.rot === 180 ? 180 : 0;
-      x = toIn.x((u[0] + u[2]) / 2);
-      top = rot === 180 ? toIn.y(u[1]) : toIn.y(u[3]);
+      if (!p) { const o = roles.name || roles.back; rot = o.ocr.rot === 180 ? 180 : 0; }
+      if (roles.back) {
+        // Anchor on the vendor's number: the 00 starts where the vendor's number starts, centred on it,
+        // and the name (if made, and above it) sits its height + gap above. This way a missing or
+        // extra name in the vendor file can't push the number up or down.
+        const v = visBox(roles.back);
+        x = toIn.x((v[0] + v[2]) / 2);
+        const edge = rot === 180 ? toIn.y(v[1]) : toIn.y(v[3]);       // the number's garment-top edge
+        const above = !sz.below && ls.makeName ? sz.nameH + sz.gap : 0;
+        top = rot === 180 ? edge + above : edge - above;
+      } else {
+        const v = visBox(roles.name);                                  // name only: the name starts where it was
+        x = toIn.x((v[0] + v[2]) / 2);
+        const edge = rot === 180 ? toIn.y(v[1]) : toIn.y(v[3]);
+        const above = sz.below && ls.makeNumber ? sz.numH + sz.gap : 0;
+        top = rot === 180 ? edge + above : edge - above;
+      }
       from = "vendor's text position";
     } else if (p) {
       x = p.x; top = p.top; from = 'SKU preset';
@@ -270,7 +293,7 @@ export function fileSpec(f, ls) {
   const spots = f.analysis.spots || {};
   for (const L of [entry.name, entry.number, entry.front]) if (L) for (const k of ['fill', 'stroke'])
     if (L[k] && (L[k].kind === 'lib' || L[k].kind === 'swatch') && !L[k].v && spots[L[k].name]) L[k] = { ...L[k], v: spots[L[k].name] };
-  return { entry, det, preset: p, roles, back, front, notes, problems, vendorBelow };
+  return { entry, det, preset: p, roles, back, front, notes, problems, vendorBelow, vendorGap };
 }
 
 // ------------------------------------------------------------ preview (approximation of what Illustrator will build)

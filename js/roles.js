@@ -67,8 +67,16 @@ export function assignRoles(cands) {
   nums.sort((a, b) => b.c.heightIn - a.c.heightIn);
   // Back number: big (>= 3 in). Strongest evidence wins, then size, so a tall stray shape
   // that only vaguely reads as "1" (a claw-mark stripe) can't beat a clear 12.
-  const back = nums.filter(x => x.c.heightIn >= 3)
+  let back = nums.filter(x => x.c.heightIn >= 3)
     .sort((a, b) => (b.numEv - a.numEv) || (b.c.heightIn - a.c.heightIn))[0] || null;
+  // ...but of a front/back pair (same lettering, or the same digits), the back is always the
+  // bigger one, even when the smaller front number happens to read more clearly.
+  if (back) {
+    const partner = nums.filter(y => y !== back && y.c.heightIn >= 3 && y.c.heightIn > back.c.heightIn * 1.1 &&
+      (y.sig === back.sig || (y.numText && back.numText && y.numText === back.numText)))
+      .sort((a, b) => b.c.heightIn - a.c.heightIn)[0];
+    if (partner) back = partner;
+  }
   const numWhy = x => x.layoutOnly ? `number layout (front/back pair next to a name)${x.numText ? `; best reading "${x.numText}"` : ''}`
     : x.numText ? `reads "${x.numText}"` + (pairOf(x) ? ', front/back pair' : '') : 'number-shaped pair on front and back';
   if (back) { back.role = 'back'; back.strength = back.numEv; back.why = numWhy(back); }
@@ -103,9 +111,12 @@ export function assignRoles(cands) {
     const B = back.c.glyphBox, hB = Hh(B);
     const near = live.filter(x => {
       if (!wordLike(x) || repeated(x)) return false;
+      // a player name is real lettering (about an inch or more, at least ~1/6 of the number);
+      // small words close to the number are logo text (e.g. ATHLETICS under a crest)
+      if (x.c.heightIn < 0.9) return false;
       const L = x.c.glyphBox;
       const ratio = Hh(L) / hB;
-      if (ratio < 0.1 || ratio > 0.75) return false;
+      if (ratio < 0.15 || ratio > 0.75) return false;
       if (Math.abs(cx(L) - cx(B)) > 0.35 * Math.max(W(L), W(B))) return false;
       const gap = Math.max(L[1] - B[3], B[1] - L[3]);         // vertical gap (negative = overlap)
       return gap > -0.1 * hB && gap < 1.2 * hB;

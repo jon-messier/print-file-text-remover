@@ -1,5 +1,5 @@
 // "Live text" tab of the design panel + font access + preview drawing.
-import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=23';
+import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=24';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS_KEY = 'ltb-web-defaults-v1';
@@ -157,9 +157,10 @@ export function renderLivePanel(el, g, f, onChange) {
       ${styleBlock('lt-name', shownName, 'Name', {}, spots)}
       ${styleBlock('lt-num', shownNum, 'Number', {}, spots)}
       <fieldset class="lt-block"><legend>Sizes & stacking</legend>
-        ${hInput('nameH', p?.nameH ?? 2, 'Name height')}
+        ${ls.makeName ? hInput('nameH', p?.nameH ?? 2, 'Name height') : ''}
         ${hInput('numH', p?.numH ?? 8, 'Number height')}
-        ${hInput('gap', p?.gap ?? 1, 'Gap')}
+        ${ls.makeName ? hInput('gap', ls.backPlacement === 'vendor' && spec?.vendorGap != null ? spec.vendorGap : (p?.gap ?? 1), 'Gap')
+          : '<div class="lt-row"><label>Gap</label><div><b>0</b> in <span class="meta">no back name, so the number starts where the name would</span></div></div>'}
         <div class="lt-row"><label>Name</label><div><select id="lt-below"><option value="std" ${ls.sizes.below == null ? 'selected' : ''}>${ls.backPlacement === 'vendor' && spec?.vendorBelow != null ? `As in vendor file (${spec.vendorBelow ? 'below' : 'above'} number)` : `Standard (${(p?.below) ? 'below' : 'above'} number)`}</option><option value="above" ${ls.sizes.below === false ? 'selected' : ''}>Above number</option><option value="below" ${ls.sizes.below === true ? 'selected' : ''}>Below number</option></select></div></div>
       </fieldset>
       <div class="lt-row"><label>Placement</label><div class="seg-sm">
