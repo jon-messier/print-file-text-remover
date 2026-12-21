@@ -1,5 +1,5 @@
 // "Live text" tab of the design panel + font access + preview drawing.
-import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=24';
+import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=25';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS_KEY = 'ltb-web-defaults-v1';
@@ -26,6 +26,9 @@ function mergeStyle(target, saved) {
     if (k === 'fill' && !validSpec(v, false)) continue;
     if (k === 'stroke' && !validSpec(v, true)) continue;
     if (k === 'sw' && !(typeof v === 'number' && isFinite(v) && v >= 0)) continue;
+    if (k === 'stroke2' && !validSpec(v, false)) continue;
+    if (k === 'sw2' && !(v === null || (typeof v === 'number' && isFinite(v) && v > 0))) continue;
+    if (k === 'dbl') continue;     // the double-outline checkbox is per design, never remembered
     target[k] = v;
   }
 }
@@ -102,12 +105,30 @@ function fontField(id, ps) {
   return `<input id="${id}-ps" value="${esc(ps)}" placeholder="PostScript name, e.g. Freshman-Regular" autocomplete="off">`;
 }
 
+// Double outline row: checkbox (automatic until clicked) + outer color and weight when on.
+function dblRows(prefix, st, d) {
+  const auto = st.dbl == null;
+  const on = d ? d.on : (st.dbl ?? false);
+  const why = d && d.found ? 'found in this vendor file' : 'not found in this vendor file';
+  const noStroke = !st.stroke || st.stroke.kind === 'none' || !(st.sw > 0);
+  return `<div class="lt-row"><label>Double</label><div>
+      <label class="chk"><input type="checkbox" id="${prefix}-dbl" ${on ? 'checked' : ''}> Double outline</label>
+      ${auto ? `<span class="meta">auto · ${why}</span>` : `<span class="meta">set by you · ${why}</span> <button class="linkbtn" data-dblauto="${prefix}">auto</button>`}
+      ${on && noStroke ? '<div class="hint warn">Needs a stroke: pick a stroke color and weight first.</div>' : ''}</div></div>
+    ${on && !noStroke ? `<div class="lt-row"><label>Outer stroke</label><div class="lt-color">${colorSelectFn(prefix + '-stroke2', st.stroke2 && st.stroke2.kind !== 'none' ? st.stroke2 : { kind: 'lib', name: 'SquadWhite' }, false)}</div></div>
+    <div class="lt-row"><label>Outer wt</label><div><input id="${prefix}-sw2" type="number" min="0" step="0.25" value="${st.sw2 || ''}" placeholder="${(st.sw || 0) * 2}"> pt
+      <span class="meta">full weight in Illustrator; ${st.sw2 > 0 && st.sw > 0 ? `shows ${Math.max(0, (st.sw2 - st.sw) / 2).toFixed(2)} pt past the inner outline (inner shows ${(st.sw / 2).toFixed(2)})` : 'double the stroke wt = equal outlines'}</span></div></div>` : ''}`;
+}
+let colorSelectFn = null;
+
 function styleBlock(prefix, st, title, opts = {}, spots) {
+  colorSelectFn = (id, spec, none) => colorSelect(id, spec, none, spots);
   return `<fieldset class="lt-block"><legend>${title}</legend>
     ${opts.noFont ? '' : `<div class="lt-row"><label>Font</label><div class="lt-font">${fontField(prefix + '-font', st.font)}</div></div>`}
     <div class="lt-row"><label>Fill</label><div class="lt-color">${colorSelect(prefix + '-fill', st.fill, false, spots)}</div></div>
     <div class="lt-row"><label>Stroke</label><div class="lt-color">${colorSelect(prefix + '-stroke', st.stroke, true, spots)}</div></div>
     <div class="lt-row"><label>Stroke wt</label><div><input id="${prefix}-sw" type="number" min="0" step="0.25" value="${st.sw}"> pt</div></div>
+    ${dblRows(prefix, st, opts.dbl)}
     ${opts.extra || ''}
   </fieldset>`;
 }
@@ -127,7 +148,8 @@ export function renderLivePanel(el, g, f, onChange) {
   const used = key => {
     const L = key === 'front' ? spec?.entry?.front : spec?.entry?.[key];
     if (!L) return '';
-    const st = L.stroke?.kind === 'none' || !L.sw ? 'no stroke' : `${specLabel(L.stroke)} ${L.sw} pt stroke`;
+    const st = (L.stroke?.kind === 'none' || !L.sw ? 'no stroke' : `${specLabel(L.stroke)} ${L.sw} pt stroke`) +
+      (L.stroke2 && L.stroke2.kind !== 'none' && L.sw2 > 0 ? ` · ${specLabel(L.stroke2)} ${L.sw2} pt outer stroke` : '');
     return `<div class="hint used">This file gets: ${specLabel(L.fill)} fill · ${st}</div>`;
   };
   const vendorHint = (role, label) => used(label === 'name' ? 'name' : label === 'number' ? 'number' : 'front');
@@ -135,7 +157,7 @@ export function renderLivePanel(el, g, f, onChange) {
   // In "Match vendor file" mode the dropdowns show what this file actually gets.
   const shown = (key, mine) => {
     const L = vendor ? (key === 'front' ? spec?.entry?.front : spec?.entry?.[key]) : null;
-    return L ? { ...mine, fill: L.fill, stroke: L.stroke, sw: L.sw } : mine;
+    return L ? { ...mine, fill: L.fill, stroke: L.stroke, sw: L.sw, stroke2: L.stroke2, sw2: L.sw2 } : mine;
   };
   const spots = f.analysis?.spots || {};
   const shownName = shown('name', ls.name), shownNum = shown('number', ls.number), shownFront = shown('front', ls.front);
@@ -154,8 +176,8 @@ export function renderLivePanel(el, g, f, onChange) {
 
     <div ${ls.makeName || ls.makeNumber ? '' : 'class="dim"'}>
       <h4>Back</h4>
-      ${styleBlock('lt-name', shownName, 'Name', {}, spots)}
-      ${styleBlock('lt-num', shownNum, 'Number', {}, spots)}
+      ${styleBlock('lt-name', shownName, 'Name', { dbl: spec?.dbl?.name }, spots)}
+      ${styleBlock('lt-num', shownNum, 'Number', { dbl: spec?.dbl?.number }, spots)}
       <fieldset class="lt-block"><legend>Sizes & stacking</legend>
         ${ls.makeName ? hInput('nameH', p?.nameH ?? 2, 'Name height') : ''}
         ${hInput('numH', p?.numH ?? 8, 'Number height')}
@@ -170,7 +192,7 @@ export function renderLivePanel(el, g, f, onChange) {
     <div ${ls.makeFront ? '' : 'class="dim"'}>
       <h4>Front number</h4>
       <label class="chk"><input type="checkbox" id="lt-linked" ${ls.front.linked ? 'checked' : ''}> Same font, colors and stroke as the back number</label>
-      ${ls.front.linked ? '' : styleBlock('lt-front', shownFront, 'Front style', {}, spots)}
+      ${ls.front.linked ? '' : styleBlock('lt-front', shownFront, 'Front style', { dbl: spec?.dbl?.front }, spots)}
       ${hInput('fH', spec?.entry?.frontStd ?? 4, 'Height')}
       <div class="lt-row"><label>Alignment</label><div><select id="lt-align">${['right', 'center', 'left'].map(a => `<option value="${a}" ${ls.front.align === a ? 'selected' : ''}>${a[0].toUpperCase() + a.slice(1)}</option>`).join('')}</select></div></div>
       ${spec?.front ? `<div class="hint">Position: ${esc(spec.front.from)}${spec.front.vendorH ? ` · vendor's number was ${spec.front.vendorH} in tall` : ''} · ${spec.front.rot === 180 ? 'upside down' : 'upright'}</div>` : ''}
@@ -221,12 +243,18 @@ export function renderLivePanel(el, g, f, onChange) {
         t[k] = v;
       }
       t.sw = sh.sw;
+      // keep the outer outline shown (when there is one) as this design's own
+      if (sh.stroke2 && sh.stroke2.kind !== 'none' && sh.sw2 > 0) {
+        const v = { ...sh.stroke2 };
+        if (v.kind === 'lib' || v.kind === 'swatch') delete v.v;
+        t.stroke2 = v; t.sw2 = sh.sw2;
+      }
     }
     ls.styleFrom = 'mine';
   };
   const bindStyle = (prefix, target) => {
     bindFont(prefix + '-font', target);
-    for (const k of ['fill', 'stroke']) {
+    for (const k of ['fill', 'stroke', 'stroke2']) {
       const sel = $(`#${prefix}-${k}`);
       if (!sel) continue;
       sel.onchange = () => {
@@ -242,6 +270,12 @@ export function renderLivePanel(el, g, f, onChange) {
     }
     const sw = $(`#${prefix}-sw`);
     if (sw) sw.onchange = () => { const v = num(sw.value); if (v != null && v >= 0) { takeOver(); target.sw = v; } changed(); };
+    const sw2 = $(`#${prefix}-sw2`);
+    if (sw2) sw2.onchange = () => { const v = num(sw2.value); takeOver(); target.sw2 = v != null && v > 0 ? v : null; changed(); };
+    const dbl = $(`#${prefix}-dbl`);
+    if (dbl) dbl.onchange = () => { target.dbl = dbl.checked; changed(); };
+    const au = el.querySelector(`[data-dblauto="${prefix}"]`);
+    if (au) au.onclick = () => { target.dbl = null; changed(); };
   };
   bindStyle('lt-name', ls.name);
   bindStyle('lt-num', ls.number);

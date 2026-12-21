@@ -1,7 +1,7 @@
 // Live text: works out, for each print file, exactly what LiveTextBuilder v12 would build
 // (SKU/size detection, presets, stacking, front alignment), and where. The Illustrator
 // batch script reads the resulting manifest and builds the real text.
-import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=24';
+import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=25';
 
 export { LIBRARY };
 export const PT = 72;
@@ -80,15 +80,24 @@ export const presetFor = (sku, size) => (PRESETS[sku] && PRESETS[sku][size]) || 
 
 // ------------------------------------------------------------ settings
 export const STOCK = c => ({ kind: 'lib', name: c });
+const DBL = () => ({ dbl: null, stroke2: STOCK('SquadWhite'), sw2: null });
+// Width of the outermost outline of a line spec (what the height and placement measure to).
+export function edgeOf(L) {
+  if (!L || !L.stroke || L.stroke.kind === 'none' || !(L.sw > 0)) return 0;
+  return L.stroke2 && L.stroke2.kind !== 'none' && L.sw2 > 0 ? Math.max(L.sw, L.sw2) : L.sw;
+}
 export function defaultSettings(saved) {
   const font = saved?.font || '';
   const base = {
     makeName: true, makeNumber: true, makeFront: true,   // each line on its own; placement never changes
     styleFrom: 'vendor',      // vendor | mine
     backPlacement: 'preset',  // preset | vendor
-    name: { font: saved?.nameFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20 },
-    number: { font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20 },
-    front: { linked: true, font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, align: saved?.align || 'right' },
+    // dbl: double outline - null = automatic (on when the vendor file has one), true/false = forced.
+    // stroke2/sw2: the outer outline; sw2 is its full Illustrator weight (null = 2 x sw, so both
+    // outlines show the same thickness).
+    name: { font: saved?.nameFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL() },
+    number: { font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL() },
+    front: { linked: true, font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL(), align: saved?.align || 'right' },
     sizes: { numH: null, nameH: null, gap: null, below: null, fH: null }, // null = SKU standard
   };
   return base;
@@ -143,7 +152,7 @@ export function findRoles(f) {
 
 // visible box (glyphs + half the outline stroke) in page points, y up
 function visBox(x) {
-  const h = x.c.strokeWidthPt / 2, b = x.c.glyphBox;
+  const h = Math.max(x.c.strokeWidthPt, x.c.stroke2WidthPt || 0) / 2, b = x.c.glyphBox;
   return [b[0] - h, b[1] - h, b[2] + h, b[3] + h];
 }
 
@@ -174,6 +183,17 @@ export function fileSpec(f, ls) {
         s.sw = Math.round(role.c.strokeWidthPt * 4) / 4;
       } else { s.stroke = { kind: 'none' }; s.sw = 0; }
     }
+    // double outline: automatic unless the checkbox was set
+    const found = !!(role && role.c.stroke2WidthPt > 0);
+    s.dblFound = found;
+    s.dblOn = base.dbl == null ? found : !!base.dbl;
+    const r4 = v => Math.round(v * 4) / 4;
+    if (s.dblOn && s.stroke?.kind !== 'none' && s.sw > 0) {
+      const vc = ls.styleFrom === 'vendor' && found ? vendorColorSpec(role.c.stroke2Color) : null;
+      if (ls.styleFrom === 'vendor' && found) { s.stroke2 = vc || base.stroke2; s.sw2 = r4(role.c.stroke2WidthPt); }
+      else { s.stroke2 = base.stroke2; s.sw2 = base.sw2 != null && base.sw2 > 0 ? base.sw2 : r4(2 * s.sw); }
+      if (!s.stroke2 || s.stroke2.kind === 'none') s.stroke2 = STOCK('SquadWhite');
+    } else { s.stroke2 = { kind: 'none' }; s.sw2 = 0; }
     return s;
   };
   const nameSt = style(ls.name, roles.name);
@@ -275,25 +295,27 @@ export function fileSpec(f, ls) {
     if (ls.styleFrom === 'vendor' && role) {
       if (!vendorColorSpec(role.c.fillColor)) notes.push(`Vendor's ${label} fill isn't a production swatch; using your fill color.`);
       if (role.c.strokeColor && !vendorColorSpec(role.c.strokeColor)) notes.push(`Vendor's ${label} outline isn't a production swatch; using your stroke color.`);
+      if (role.c.stroke2Color && !vendorColorSpec(role.c.stroke2Color)) notes.push(`Vendor's ${label} outer outline isn't a production swatch; using your outer stroke color.`);
     }
   }
 
   const entry = {
     sku: det?.sku || '', size: det?.size || '', artboard: { w: +abW.toFixed(4), h: +abH.toFixed(4) },
     mkBack: !!back, mkFront: !!front, mode: 'preset', hideOriginal: false, tab: 0,
-    name: { text: ls.makeName ? 'NAME' : '', font: nameSt.font, fill: nameSt.fill, stroke: nameSt.stroke, sw: nameSt.sw, height: sz.nameH },
-    number: { text: ls.makeNumber ? '00' : '', font: numSt.font, fill: numSt.fill, stroke: numSt.stroke, sw: numSt.sw, height: sz.numH },
+    name: { text: ls.makeName ? 'NAME' : '', font: nameSt.font, fill: nameSt.fill, stroke: nameSt.stroke, sw: nameSt.sw, stroke2: nameSt.stroke2, sw2: nameSt.sw2, height: sz.nameH },
+    number: { text: ls.makeNumber ? '00' : '', font: numSt.font, fill: numSt.fill, stroke: numSt.stroke, sw: numSt.sw, stroke2: numSt.stroke2, sw2: numSt.sw2, height: sz.numH },
     sizes: sz, rot: back?.rot ?? 0, x: back ? +back.x.toFixed(4) : null, top: back ? +back.top.toFixed(4) : null,
-    front: front ? { text: '00', font: frontSt.font, fill: frontSt.fill, stroke: frontSt.stroke, sw: frontSt.sw, linked: !!ls.front.linked,
+    front: front ? { text: '00', font: frontSt.font, fill: frontSt.fill, stroke: frontSt.stroke, sw: frontSt.sw, stroke2: frontSt.stroke2, sw2: frontSt.sw2, linked: !!ls.front.linked,
       height: fH, align: ls.front.align, x: +front.x.toFixed(4), top: +front.top.toFixed(4), rot: front.rot } : null,
     frontStd: fStd,
   };
   // Preview only: draw named swatches the way this file defines them (Illustrator uses the
   // file's swatch of that name too). The script ignores v for stock swatches.
   const spots = f.analysis.spots || {};
-  for (const L of [entry.name, entry.number, entry.front]) if (L) for (const k of ['fill', 'stroke'])
+  for (const L of [entry.name, entry.number, entry.front]) if (L) for (const k of ['fill', 'stroke', 'stroke2'])
     if (L[k] && (L[k].kind === 'lib' || L[k].kind === 'swatch') && !L[k].v && spots[L[k].name]) L[k] = { ...L[k], v: spots[L[k].name] };
-  return { entry, det, preset: p, roles, back, front, notes, problems, vendorBelow, vendorGap };
+  const dbl = { name: { found: nameSt.dblFound, on: nameSt.dblOn }, number: { found: numSt.dblFound, on: numSt.dblOn }, front: { found: frontSt.dblFound, on: frontSt.dblOn } };
+  return { entry, det, preset: p, roles, back, front, notes, problems, vendorBelow, vendorGap, dbl };
 }
 
 // ------------------------------------------------------------ preview (approximation of what Illustrator will build)
@@ -325,7 +347,7 @@ export function layout(ctx, spec, fontFamilyOf, mb) {
     for (const [role, h] of slots) {
       const L = spec[role];
       if (!L.text) { off += h + s.gap; continue; }   // line switched off: its slot stays, nothing drawn
-      const m = measureLine(ctx, L.text, fontFamilyOf(L.font), h, L.stroke?.kind === 'none' ? 0 : L.sw);
+      const m = measureLine(ctx, L.text, fontFamilyOf(L.font), h, edgeOf(L));
       const w = m.r - m.l, inkH = m.b - m.t;
       let y0, y1;
       if (rot === 180) { y0 = T + off * PT + m.half; y1 = y0 + inkH; }
@@ -336,7 +358,7 @@ export function layout(ctx, spec, fontFamilyOf, mb) {
   }
   if (spec.mkFront && spec.front) {
     const f = spec.front, rot = f.rot;
-    const m = measureLine(ctx, f.text, fontFamilyOf(f.font), f.height, f.stroke?.kind === 'none' ? 0 : f.sw);
+    const m = measureLine(ctx, f.text, fontFamilyOf(f.font), f.height, edgeOf(f));
     const w = m.r - m.l, inkH = m.b - m.t;
     const X = abL + f.x * PT, T = abT - f.top * PT;
     let x0;
@@ -362,9 +384,13 @@ export function drawPreview(ctx, lines, scale, mb) {
     ctx.font = `${m.size * scale}px "${fam}", sans-serif`;
     // draw so the ink box centre lands on (0,0)
     const ox = -((m.l + m.r) / 2) * scale, oy = -((m.t + m.b) / 2) * scale;
-    const stroke = specCSS(L.stroke), fill = specCSS(L.fill);
+    const stroke = specCSS(L.stroke), fill = specCSS(L.fill), stroke2 = specCSS(L.stroke2);
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    if (stroke && L.sw > 0 && stroke2 && L.sw2 > 0) {        // outer outline, under the inner one
+      ctx.lineWidth = L.sw2 * scale; ctx.strokeStyle = stroke2;
+      ctx.strokeText(L.text, ox, oy);
+    }
     if (stroke && L.sw > 0) {
-      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       ctx.lineWidth = L.sw * scale; ctx.strokeStyle = stroke;
       ctx.strokeText(L.text, ox, oy);
     }

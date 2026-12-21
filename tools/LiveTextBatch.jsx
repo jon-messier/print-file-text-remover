@@ -9,8 +9,9 @@
 
     The settings and positions for every file were worked out on the web page and are
     stored in _live_text_manifest.json (same folder as this script in the download).
-    The text itself is built by the SAME code as LiveTextBuilder v12 (copied unchanged
-    below): one text object per line, Fill -> Stroke -> Fill appearance, SquadLocker
+    The text itself is built by the SAME code as LiveTextBuilder v12 (copied below; the
+    only addition is the double outline): one text object per line, Fill -> Stroke -> Fill
+    appearance (Fill -> Stroke -> outer Stroke -> Fill for a double outline), SquadLocker
     stock spot swatches. The document colour mode is NOT changed here: run
     SwitchOpenDocsToCMYK.jsx on the opened .ai files afterwards.
 
@@ -227,6 +228,8 @@
 
         function makeLine(spec, layer, label) {
             var hasStroke = spec.stroke.kind !== "none" && spec.sw > 0;
+            var hasStroke2 = hasStroke && !!spec.stroke2 && spec.stroke2.kind !== "none" && spec.sw2 > 0;
+            var edge = hasStroke ? (hasStroke2 ? Math.max(spec.sw, spec.sw2) : spec.sw) : 0;   // outermost outline
             log(label + ": create text");
             var tf = layer.textFrames.pointText([0, 0]);
             tf.contents = spec.text;
@@ -242,7 +245,7 @@
             charAttrs(tf).strokeColor = new NoColor();
             tf.textRange.paragraphAttributes.justification = Justification.CENTER;
 
-            var targetInk = spec.height * PT_PER_IN - (hasStroke ? spec.sw : 0);
+            var targetInk = spec.height * PT_PER_IN - edge;
             for (var it = 0; it < 3; it++) {
                 log(label + ": measure pass " + (it + 1) + " at " + round(size, 3) + " pt");
                 var b = measureInk(tf), h = b[1] - b[3];
@@ -254,7 +257,7 @@
                 size = ns;
                 charAttrs(tf).size = size;
             }
-            return { frame: tf, spec: spec, hasStroke: hasStroke, half: hasStroke ? spec.sw / 2 : 0, label: label };
+            return { frame: tf, spec: spec, hasStroke: hasStroke, hasStroke2: hasStroke2, half: edge / 2, label: label };
         }
 
         function setStrokeDefaults(col, wgt) {
@@ -299,6 +302,13 @@
             app.executeMenuCommand("Adobe New Fill Shortcut");
             setFillDefaults(fillCol);
             app.redraw();   // REQUIRED
+
+            if (L.hasStroke2) {          // outer outline first: the next stroke is inserted above it
+                log(L.label + ": add outer stroke");
+                app.executeMenuCommand("Adobe New Stroke Shortcut");
+                setStrokeDefaults(specToColor(L.spec.stroke2), L.spec.sw2);
+                app.redraw();   // REQUIRED
+            }
 
             log(L.label + ": add stroke");
             app.executeMenuCommand("Adobe New Stroke Shortcut");

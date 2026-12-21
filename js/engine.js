@@ -403,8 +403,11 @@ function sameLine(ref, s, line) {
 function findRuns(shapes) {
   const fills = shapes.filter(s => FILL_OPS.has(s.op) && !s.clip);
   const groups = []; let cur = [];
+  // a shape repeating one already in the group starts a new group: double outlines are drawn as
+  // a copy of the letters (with the wide outer stroke) followed by the letters again
+  const dup = (a, b) => a.nsub === b.nsub && Math.max(...[0, 1, 2, 3].map(k => Math.abs(a.bbox[k] - b.bbox[k]))) < 0.03 * Math.max(H(a), 1e-6);
   for (const s of fills) {
-    if (cur.length && s.fill === cur[cur.length - 1].fill) cur.push(s);
+    if (cur.length && s.fill === cur[cur.length - 1].fill && !cur.some(c => dup(c, s))) cur.push(s);
     else { if (cur.length) groups.push(cur); cur = [s]; }
   }
   if (cur.length) groups.push(cur);
@@ -505,6 +508,32 @@ function findOutlines(run, shapes) {
   return per;
 }
 
+// Double outline: a second, wider stroke of the same letter shapes drawn before the visible
+// outline, in another color (the vendor draws it with a hidden copy of the letters). Returns
+// { strokes, extra } - extra = every shape of that underlay (to delete with the letters) - or null.
+function findSecondOutline(run, outlines, shapes) {
+  if (!outlines.length) return null;
+  const h = Math.max(...run.map(H)) || 1;
+  const near = (a, b, tol) => Math.max(...[0, 1, 2, 3].map(k => Math.abs(a.bbox[k] - b.bbox[k]))) < tol;
+  const used = new Set(), strokes = [];
+  for (const o of outlines) {
+    let best = null;
+    for (const s of shapes) {
+      if (!STROKE_OPS.has(s.op) || used.has(s.idx) || s.idx >= o.idx || o.idx - s.idx > 150) continue;
+      if (Math.abs(s.nsub - o.nsub) > 2 || !near(s, o, 0.1 * h)) continue;
+      if (!(s.lwPt > o.lwPt * 1.15) || s.stroke === o.stroke) continue;
+      if (!best || s.idx > best.idx) best = s;                 // the closest one before it
+    }
+    if (!best) return null;
+    used.add(best.idx); strokes.push(best);
+  }
+  const from = Math.min(...strokes.map(s => s.idx)), to = Math.min(...outlines.map(s => s.idx));
+  const glyphIds = new Set(run.map(g => g.idx));
+  const copies = shapes.filter(s => FILL_OPS.has(s.op) && !s.clip && !glyphIds.has(s.idx) && s.idx > from && s.idx < to &&
+    run.some(g => g.nsub === s.nsub && near(s, g, 0.1 * h)));
+  return { strokes, extra: [...strokes, ...copies] };
+}
+
 function isolated(run, shapes) {
   const ids = new Set(run.map(s => s.idx));
   const ux = unionBox(run);
@@ -598,6 +627,7 @@ export async function analyzePDF(bytes) {
         if (!allSimple) continue;
         const outlines = findOutlines(run0, shapes);
         const outline = outlines[0] || null;
+        const second = findSecondOutline(run0, outlines, shapes);
         const h = Math.max(...run0.map(H));
         const hIn = h * sc / 72;
         const n = run0.length;
@@ -606,7 +636,8 @@ export async function analyzePDF(bytes) {
         if (hIn < 0.2 || hIn > 15) continue; // nothing on a jersey is lettering taller than 15 in
         if (!isolated(run0, shapes)) continue;
         const run = [...run0].sort((a, b) => a.bbox[0] - b.bbox[0]);
-        const boxes = [...run, ...outlines].map(s => {
+        const extra = second ? second.extra : [];
+        const boxes = [...run, ...outlines, ...extra].map(s => {
           const p1 = tp(ctm, s.bbox[0], s.bbox[1]), p2 = tp(ctm, s.bbox[2], s.bbox[3]);
           return [Math.min(p1[0], p2[0]), Math.min(p1[1], p2[1]), Math.max(p1[0], p2[0]), Math.max(p1[1], p2[1])];
         });
@@ -621,6 +652,10 @@ export async function analyzePDF(bytes) {
           strokeWidthPt: outline ? outline.lwPt * sc : 0,
           fillColor: resolveColor(doc, res, run[0].fill),
           strokeColor: outline ? resolveColor(doc, res, outline.stroke) : null,
+          // double outline (outer stroke is centred on the same path, so it shows (w2 - w) / 2 beyond the inner one)
+          extra,
+          stroke2WidthPt: second ? second.strokes[0].lwPt * sc : 0,
+          stroke2Color: second ? resolveColor(doc, res, second.strokes[0].stroke) : null,
         });
       }
       for (const x of xobjs) {
@@ -739,6 +774,7 @@ export async function buildCleanPDF(analysis, removeIds, sep = null) {
     const c = candidates[id];
     for (const s of c.glyphs) del(c.objNum, s.rangeStart, s.rangeEnd);
     for (const o of c.outlines || (c.outline ? [c.outline] : [])) del(c.objNum, o.rangeStart, o.rangeEnd);
+    for (const o of c.extra || []) del(c.objNum, o.rangeStart, o.rangeEnd);
   }
   if (!byObj.size && !artIds.length && !textGroups.length) return doc.bytes;
 
@@ -791,7 +827,7 @@ export async function buildCleanPDF(analysis, removeIds, sep = null) {
     const cs = ids.map(i => candidates[i]);
     const num = cs[0].objNum, st = streams.get(num);
     const shapes = [];
-    for (const c of cs) { for (const s of c.glyphs) shapes.push(s); for (const o of c.outlines || (c.outline ? [c.outline] : [])) shapes.push(o); }
+    for (const c of cs) { for (const s of c.glyphs) shapes.push(s); for (const o of c.outlines || (c.outline ? [c.outline] : [])) shapes.push(o); for (const o of c.extra || []) shapes.push(o); }
     const uniq = [...new Map(shapes.map(s => [s.idx, s])).values()].sort((a, b) => a.idx - b.idx);
     const chunks = [];
     let bb = null;

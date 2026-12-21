@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-18 · release 17</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-21 · release 18</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -212,6 +212,17 @@
     <li><b>Match vendor file</b> (default): fill, stroke and stroke weight are copied from the vendor's lettering in each file, and the dropdowns show what was detected.</li>
     <li><b>Use mine</b>: your own choices for every size. Changing any detected color switches to this automatically, keeping the rest of what was detected.</li>
   </ul>
+  <h4>Double outline</h4>
+  <p>Some lettering has two outlines in different colors (e.g. black letters, a gold outline, then a white one around that). Each style block (Name, Number, Front style) has a <b>Double outline</b> checkbox.</p>
+  <ul>
+    <li><b>Automatic:</b> it's ticked when the vendor file has a double outline on that line, and unticked when it doesn't. The note beside it says <b>auto · found</b> or <b>auto · not found</b>.</li>
+    <li><b>Override:</b> tick or untick it yourself to force it on or off (the note then says <b>set by you</b>). Click <b>auto</b> to go back to detection.</li>
+    <li><b>Outer stroke</b> and <b>Outer wt</b> appear when it's on. In <b>Match vendor file</b> they're copied from the vendor's outer outline. With <b>Use mine</b> the outer color defaults to SquadWhite and the weight to double the stroke weight, so both outlines show the same thickness. Changing either switches to <b>Use mine</b>, like the other colors.</li>
+    <li><b>Outer wt is the full Illustrator weight.</b> Both strokes are centered on the letters, so the outer one shows (outer − inner) ÷ 2 beyond the inner one; the hint under it gives the actual numbers.</li>
+    <li>A double outline needs a normal stroke as well. If the line has no stroke, the box shows a warning and nothing extra is made.</li>
+    <li>Heights are measured to the outside of the outer outline, same as for a single stroke, so the letters get slightly smaller when it's on.</li>
+  </ul>
+  <p>In Illustrator the Appearance panel shows, top to bottom: Fill, Stroke (inner color), Stroke (outer color, wider), then the hidden fill.</p>
   <p class="tip">Spot colors go by name. If a file has its own version of a swatch (e.g. the vendor's KellyGreen), Illustrator uses that file's swatch, and the preview shows it the same way.</p>
   <h4>Back placement</h4>
   <ul>
@@ -279,7 +290,7 @@
         <li><b>Delete each PDF after its .ai is saved</b> (off): leave off unless you're sure.</li>
       </ul>
     </li>
-    <li>Wait. Each PDF opens, gets its NAME / 00 text (one text object per line with the Fill › Stroke › Fill appearance), its reference swatch (<b>Color reference</b> layer) and, if separated, its logos moved to a <b>Logos</b> layer. It's saved as <code>.ai</code> next to the PDF and closes.</li>
+    <li>Wait. Each PDF opens, gets its NAME / 00 text (one text object per line with the Fill › Stroke › Fill appearance, or Fill › Stroke › outer Stroke › Fill for a double outline), its reference swatch (<b>Color reference</b> layer) and, if separated, its logos moved to a <b>Logos</b> layer. It's saved as <code>.ai</code> next to the PDF and closes.</li>
     <li>Read the summary at the end. Details for every file are in <code>LiveTextBatch_log.txt</code> in the folder.</li>
   </ol>
   <p class="tip">The files are still in RGB at this point. That's expected; step 6 fixes it.</p>
@@ -302,7 +313,7 @@
   <ul class="checks">
     <li><b>Document Color Mode</b> is CMYK (File › Document Color Mode).</li>
     <li>No leftover vendor lettering or outlines around the new text.</li>
-    <li>NAME and 00 are live text with Fill › Stroke › Fill in the Appearance panel.</li>
+    <li>NAME and 00 are live text with Fill › Stroke › Fill in the Appearance panel (a second, wider Stroke under the first for a double outline).</li>
     <li>Colors use the file's swatches (no duplicate swatches with the same name).</li>
     <li>Team names and logos are untouched (or on the Logos layer, if separated).</li>
     <li>The reference square is in empty space, in the right swatch, labeled in Myriad Pro.</li>
@@ -335,6 +346,7 @@
     <dt>Something that should stay was removed</dt><dd>Switch it off on the Remove tab. Changes apply to all sizes of the design.</dd>
     <dt>Sizes of one order show up as separate designs</dt><dd>The file names don't follow the vendor pattern. Rename them to match (<code>ORDER.1_SIZE</code>, <code>ORDER.2_SIZE</code>…) and load again.</dd>
     <dt>"Font … is not installed on this computer"</dt><dd>Install the font on the Mac running Illustrator, then run LiveTextBatch again with <b>Skip files that already have an .ai</b> on.</dd>
+    <dt>A double outline wasn't picked up (or was picked up by mistake)</dt><dd>Tick or untick <b>Double outline</b> in that line's style block and set the outer color and weight. The site looks for a second, wider outline of the same letters drawn under the first; vendor files built another way may not be recognized.</dd>
     <dt>The Live text tab is blank, or shows "settings couldn't be shown"</dt><dd>Click <b>Reset Live text settings</b> on the tab. That puts this browser's saved fonts, colors and stroke weights back to the defaults. (Release 14 and earlier could save a broken color after changing a detected CMYK color; fixed in Release 15.)</dd>
     <dt>Illustrator crashed partway through LiveTextBatch</dt><dd>Reopen Illustrator and run LiveTextBatch again on the same folder with <b>Skip files that already have an .ai</b> on; finished files are skipped. Send the folder and <code>LiveTextBatch_log.txt</code> in if it happens again: the log's last lines show the step it stopped at.</dd>
     <dt>The script says no manifest was found</dt><dd>Choose the top of the unzipped folder, where <code>_live_text_manifest.json</code> is.</dd>
@@ -363,7 +375,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=24"></script>
-<script type="module" src="js/app.js?v=24"></script>
+<script src="js/help.js?v=25"></script>
+<script type="module" src="js/app.js?v=25"></script>
 </body>
 </html>

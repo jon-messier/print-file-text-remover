@@ -9,8 +9,9 @@
 
     The settings and positions for every file were worked out on the web page and are
     stored in _live_text_manifest.json (same folder as this script in the download).
-    The text itself is built by the SAME code as LiveTextBuilder v12 (copied unchanged
-    below): one text object per line, Fill -> Stroke -> Fill appearance, SquadLocker
+    The text itself is built by the SAME code as LiveTextBuilder v12 (copied below; the
+    only addition is the double outline): one text object per line, Fill -> Stroke -> Fill
+    appearance (Fill -> Stroke -> outer Stroke -> Fill for a double outline), SquadLocker
     stock spot swatches. The document colour mode is NOT changed here: run
     SwitchOpenDocsToCMYK.jsx on the opened .ai files afterwards.
 
