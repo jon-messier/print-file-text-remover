@@ -1,9 +1,9 @@
-import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=25';
-import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=25';
-import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=25';
-import { fileSpec } from './livetext.js?v=25';
-import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=25';
-import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=25';
+import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=27';
+import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=27';
+import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=27';
+import { fileSpec } from './livetext.js?v=27';
+import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=27';
+import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=27';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
@@ -122,6 +122,7 @@ async function processAll() {
         const map = colourMap(f.analysis, 8, (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; });
         f.refSpot = bestEmptySpot(map, REF.size, REF.blockH);
         f.cmap = { keys: map.keys, info: map.info, counts: map.counts };
+        f.occMap = { W: map.W, H: map.H, ppi: map.ppi, occ: map.occ };     // garment panels, for centring the front number
       } catch (e) { console.error('colour map', f.path, e); f.cmap = null; f.refSpot = null; }
       const cands = f.analysis.candidates;
       f.all = await Promise.all(cands.map(async c => {

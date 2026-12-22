@@ -1,7 +1,8 @@
 // Live text: works out, for each print file, exactly what LiveTextBuilder v12 would build
 // (SKU/size detection, presets, stacking, front alignment), and where. The Illustrator
 // batch script reads the resulting manifest and builds the real text.
-import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=25';
+import { panelSpan } from './engine.js?v=27';
+import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=27';
 
 export { LIBRARY };
 export const PT = 72;
@@ -81,6 +82,17 @@ export const presetFor = (sku, size) => (PRESETS[sku] && PRESETS[sku][size]) || 
 // ------------------------------------------------------------ settings
 export const STOCK = c => ({ kind: 'lib', name: c });
 const DBL = () => ({ dbl: null, stroke2: STOCK('SquadWhite'), sw2: null });
+// Arched names: the oval every finished file uses (1037.27 x 581.14 pt), tracking 30.
+export const ARCH_STD = { w: 14.4065, h: 8.0714, tracking: 30 };
+const ARCH = () => ({ arch: null, archShape: 'std', archW: null, archH: null, tracking: ARCH_STD.tracking });
+// Oval for an arched name. 'vendor': same proportions as the standard oval, as curved at its top as
+// the vendor's arch (r = radius through the middle of the vendor's letters).
+export function archOval(st, arch) {
+  const k = ARCH_STD.w / ARCH_STD.h;
+  if (st.archShape === 'vendor' && arch) { const w = 2 * (arch.r / PT) / k; return { w: +w.toFixed(4), h: +(w / k).toFixed(4) }; }
+  if (st.archShape === 'custom' && st.archW > 0 && st.archH > 0) return { w: st.archW, h: st.archH };
+  return { w: ARCH_STD.w, h: ARCH_STD.h };
+}
 // Width of the outermost outline of a line spec (what the height and placement measure to).
 export function edgeOf(L) {
   if (!L || !L.stroke || L.stroke.kind === 'none' || !(L.sw > 0)) return 0;
@@ -95,9 +107,11 @@ export function defaultSettings(saved) {
     // dbl: double outline - null = automatic (on when the vendor file has one), true/false = forced.
     // stroke2/sw2: the outer outline; sw2 is its full Illustrator weight (null = 2 x sw, so both
     // outlines show the same thickness).
-    name: { font: saved?.nameFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL() },
+    // arch: arched back name - null = automatic (on when the vendor's name is arched), true/false = forced.
+    // archShape: 'std' = the standard oval from the finished files, 'vendor' = the vendor's curve, 'custom' = archW x archH.
+    name: { font: saved?.nameFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL(), ...ARCH() },
     number: { font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL() },
-    front: { linked: true, font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL(), align: saved?.align || 'right' },
+    front: { linked: true, font: saved?.numberFont || font, fill: STOCK('SquadWhite'), stroke: STOCK('SquadBlack'), sw: 20, ...DBL(), align: saved?.frontAlign || 'auto' },
     sizes: { numH: null, nameH: null, gap: null, below: null, fH: null }, // null = SKU standard
   };
   return base;
@@ -151,8 +165,9 @@ export function findRoles(f) {
 }
 
 // visible box (glyphs + half the outline stroke) in page points, y up
+// An arched name is measured by its letter at the top of the arch.
 function visBox(x) {
-  const h = Math.max(x.c.strokeWidthPt, x.c.stroke2WidthPt || 0) / 2, b = x.c.glyphBox;
+  const h = Math.max(x.c.strokeWidthPt, x.c.stroke2WidthPt || 0) / 2, b = x.c.arch && x.role === 'name' ? x.c.arch.apexBox : x.c.glyphBox;
   return [b[0] - h, b[1] - h, b[2] + h, b[3] + h];
 }
 
@@ -226,6 +241,16 @@ export function fileSpec(f, ls) {
   if (ls.backPlacement === 'vendor' && ls.sizes.gap == null && vendorGap != null) sz.gap = vendorGap;
   // No back name: no name slot and no gap, so the number moves up to where the name would start.
   if (!ls.makeName) { sz.nameH = 0; sz.gap = 0; }
+  // arched back name: automatic unless the checkbox was set
+  const vArch = roles.name && roles.name.c.arch;
+  let archFound = !!vArch;
+  if (vArch) {   // only an arch whose top points up the garment
+    const r = p ? p.rot : (roles.name.ocr.rot === 180 ? 180 : 0);
+    if ((r === 180 ? -1 : 1) * vArch.u[1] < 0) { archFound = false; notes.push("The vendor's name curves downward (a smile); only upward arches are built, so it's made straight."); }
+  }
+  const archOn = ls.name.arch == null ? archFound : !!ls.name.arch;
+  const archSpec = archOn && ls.makeName ? { ...archOval(ls.name, archFound ? vArch : null), tracking: Number.isFinite(ls.name.tracking) ? ls.name.tracking : ARCH_STD.tracking } : null;
+  if (archOn && ls.name.archShape === 'vendor' && !archFound) notes.push("No vendor arch to copy the curve from; using the standard oval.");
   const fStd = p ? p.fH : (/[YG]$/.test(det?.sku || '') ? 3 : 4);
   const fH = ls.sizes.fH ?? fStd;
 
@@ -262,14 +287,29 @@ export function fileSpec(f, ls) {
   }
 
   // ---- front placement: exact from the vendor's front number when we found it
-  let front = null;
+  let front = null, frontAuto = null;
   if (ls.makeFront) {
-    const a = ls.front.align;
+    let a = ls.front.align;
     const rot = p && p.front ? p.front.rot : 0;
+    // Auto: centre on the chest when the vendor's number is centred there (the preset's chest
+    // centre), otherwise keep the vendor's right edge (numbers set to one side).
+    let panelC = null;
+    if (a === 'auto') {
+      a = 'right';
+      if (roles.front) {
+        const v = visBox(roles.front), cx = toIn.x((v[0] + v[2]) / 2), cy = toIn.y((v[1] + v[3]) / 2), w = (v[2] - v[0]) / PT;
+        const sp = f.occMap ? panelSpan(f.occMap, cx, cy) : null;
+        if (sp && sp.r - sp.l > w + 2) {
+          // measured panel: centred numbers go on the panel's centre line
+          if (Math.abs(cx - sp.c) <= 0.75) { a = 'center'; panelC = sp.c; }
+        } else if (p && p.front && p.front.c != null && Math.abs(cx - p.front.c) <= 0.5) a = 'center';
+      }
+      frontAuto = a;
+    }
     if (roles.front) {
       const v = visBox(roles.front);
       const gr = rot === 180 ? v[0] : v[2], gl = rot === 180 ? v[2] : v[0];
-      const x = toIn.x(a === 'right' ? gr : a === 'left' ? gl : (v[0] + v[2]) / 2);
+      const x = panelC != null ? panelC : toIn.x(a === 'right' ? gr : a === 'left' ? gl : (v[0] + v[2]) / 2);
       const top = rot === 180 ? toIn.y(v[1]) : toIn.y(v[3]);
       front = { x, top, rot, from: "vendor's front number", vendorH: +((v[3] - v[1]) / PT).toFixed(2) };
       if (!(p && p.front)) notes.push('Front orientation not in the presets for this SKU; assumed upright.');
@@ -302,11 +342,11 @@ export function fileSpec(f, ls) {
   const entry = {
     sku: det?.sku || '', size: det?.size || '', artboard: { w: +abW.toFixed(4), h: +abH.toFixed(4) },
     mkBack: !!back, mkFront: !!front, mode: 'preset', hideOriginal: false, tab: 0,
-    name: { text: ls.makeName ? 'NAME' : '', font: nameSt.font, fill: nameSt.fill, stroke: nameSt.stroke, sw: nameSt.sw, stroke2: nameSt.stroke2, sw2: nameSt.sw2, height: sz.nameH },
+    name: { text: ls.makeName ? 'NAME' : '', font: nameSt.font, fill: nameSt.fill, stroke: nameSt.stroke, sw: nameSt.sw, stroke2: nameSt.stroke2, sw2: nameSt.sw2, height: sz.nameH, ...(archSpec ? { arch: archSpec } : {}) },
     number: { text: ls.makeNumber ? '00' : '', font: numSt.font, fill: numSt.fill, stroke: numSt.stroke, sw: numSt.sw, stroke2: numSt.stroke2, sw2: numSt.sw2, height: sz.numH },
     sizes: sz, rot: back?.rot ?? 0, x: back ? +back.x.toFixed(4) : null, top: back ? +back.top.toFixed(4) : null,
     front: front ? { text: '00', font: frontSt.font, fill: frontSt.fill, stroke: frontSt.stroke, sw: frontSt.sw, stroke2: frontSt.stroke2, sw2: frontSt.sw2, linked: !!ls.front.linked,
-      height: fH, align: ls.front.align, x: +front.x.toFixed(4), top: +front.top.toFixed(4), rot: front.rot } : null,
+      height: fH, align: frontAuto || ls.front.align, x: +front.x.toFixed(4), top: +front.top.toFixed(4), rot: front.rot } : null,
     frontStd: fStd,
   };
   // Preview only: draw named swatches the way this file defines them (Illustrator uses the
@@ -315,7 +355,8 @@ export function fileSpec(f, ls) {
   for (const L of [entry.name, entry.number, entry.front]) if (L) for (const k of ['fill', 'stroke', 'stroke2'])
     if (L[k] && (L[k].kind === 'lib' || L[k].kind === 'swatch') && !L[k].v && spots[L[k].name]) L[k] = { ...L[k], v: spots[L[k].name] };
   const dbl = { name: { found: nameSt.dblFound, on: nameSt.dblOn }, number: { found: numSt.dblFound, on: numSt.dblOn }, front: { found: frontSt.dblFound, on: frontSt.dblOn } };
-  return { entry, det, preset: p, roles, back, front, notes, problems, vendorBelow, vendorGap, dbl };
+  const archInfo = { found: archFound, on: archOn, vendorOval: vArch ? archOval({ archShape: 'vendor' }, vArch) : null };
+  return { entry, det, preset: p, roles, back, front, notes, problems, vendorBelow, vendorGap, dbl, arch: archInfo, frontAuto };
 }
 
 // ------------------------------------------------------------ preview (approximation of what Illustrator will build)
@@ -352,7 +393,7 @@ export function layout(ctx, spec, fontFamilyOf, mb) {
       let y0, y1;
       if (rot === 180) { y0 = T + off * PT + m.half; y1 = y0 + inkH; }
       else { y1 = T - off * PT - m.half; y0 = y1 - inkH; }
-      out.push({ L, m, rot, ink: [X - w / 2, y0, X + w / 2, y1], fam: fontFamilyOf(L.font) });
+      out.push({ L, m, rot, ink: [X - w / 2, y0, X + w / 2, y1], fam: fontFamilyOf(L.font), arch: role === 'name' ? L.arch || null : null });
       off += h + s.gap;
     }
   }
@@ -374,8 +415,48 @@ export function layout(ctx, spec, fontFamilyOf, mb) {
   return out;
 }
 
+// Arched line: letters along the top of the oval, each turned to follow it, letter middles on the
+// path, centred on the top; ink[] is the top letter's box, so its middle is the top of the oval.
+function drawArch(ctx, ln, scale, mb) {
+  const { L, m, rot, ink, fam } = ln, A = ln.arch;
+  const ax = ((ink[0] + ink[2]) / 2 - mb[0]) * scale, ay = (mb[3] - (ink[1] + ink[3]) / 2) * scale;
+  const rx = A.w * PT / 2 * scale, ry = A.h * PT / 2 * scale;
+  ctx.save();
+  ctx.translate(ax, ay);
+  if (rot === 180) ctx.rotate(Math.PI);
+  ctx.font = `${m.size * scale}px "${fam}", sans-serif`;
+  ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
+  const chars = [...L.text], track = (A.tracking || 0) / 1000 * m.size * scale;
+  const adv = chars.map(c => ctx.measureText(c).width + track);
+  const total = adv.reduce((a, b) => a + b, 0);            // Illustrator tracks after every letter, the last too
+  // arc length along the oval from its top (canvas y down; the oval hangs below the top point)
+  const N = 2000, T = [0], S = [0];
+  for (let i = 1; i <= N; i++) {
+    const t = -Math.PI + 2 * Math.PI * i / N, t0 = -Math.PI + 2 * Math.PI * (i - 1) / N;
+    T.push(t); S.push(S[i - 1] + Math.hypot(rx * (Math.sin(t) - Math.sin(t0)), ry * (Math.cos(t0) - Math.cos(t))));
+  }
+  const half = S[N] / 2;
+  const at = s => { let lo = 0, hi = N; const want = s + half; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (S[mid] < want) lo = mid; else hi = mid; } return T[lo]; };
+  const midY = (m.t + m.b) / 2 * scale;   // letter middle, below the baseline is +
+  const place = [];
+  let pos = -total / 2;
+  for (let i = 0; i < chars.length; i++) {
+    const t = at(pos + (adv[i] - track) / 2);
+    place.push({ c: chars[i], x: rx * Math.sin(t), y: ry * (1 - Math.cos(t)), a: Math.atan2(ry * Math.sin(t), rx * Math.cos(t)), w: adv[i] - track });
+    pos += adv[i];
+  }
+  const stroke = specCSS(L.stroke), fill = specCSS(L.fill), stroke2 = specCSS(L.stroke2);
+  ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+  const pass = (fn) => { for (const p of place) { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.a); fn(p.c, -p.w / 2, -midY); ctx.restore(); } };
+  if (stroke && L.sw > 0 && stroke2 && L.sw2 > 0) { ctx.lineWidth = L.sw2 * scale; ctx.strokeStyle = stroke2; pass((c, x, y) => ctx.strokeText(c, x, y)); }
+  if (stroke && L.sw > 0) { ctx.lineWidth = L.sw * scale; ctx.strokeStyle = stroke; pass((c, x, y) => ctx.strokeText(c, x, y)); }
+  if (fill) { ctx.fillStyle = fill; pass((c, x, y) => ctx.fillText(c, x, y)); }
+  ctx.restore();
+}
+
 export function drawPreview(ctx, lines, scale, mb) {
   for (const ln of lines) {
+    if (ln.arch) { drawArch(ctx, ln, scale, mb); continue; }
     const { L, m, rot, ink, fam } = ln;
     const cx = ((ink[0] + ink[2]) / 2 - mb[0]) * scale, cy = (mb[3] - (ink[1] + ink[3]) / 2) * scale;
     ctx.save();

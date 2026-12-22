@@ -1,5 +1,5 @@
 // "Live text" tab of the design panel + font access + preview drawing.
-import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor } from './livetext.js?v=25';
+import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor, ARCH_STD } from './livetext.js?v=27';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS_KEY = 'ltb-web-defaults-v1';
@@ -8,7 +8,7 @@ const LS_KEY = 'ltb-web-defaults-v1';
 export function loadDefaults() { try { return JSON.parse(localStorage.getItem(LS_KEY)) || {}; } catch { return {}; } }
 function saveDefaults(ls) {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify({ nameFont: ls.name.font, numberFont: ls.number.font, align: ls.front.align,
+    localStorage.setItem(LS_KEY, JSON.stringify({ nameFont: ls.name.font, numberFont: ls.number.font, frontAlign: ls.front.align,
       name: ls.name, number: ls.number, front: ls.front, styleFrom: ls.styleFrom }));
   } catch {}
 }
@@ -28,7 +28,10 @@ function mergeStyle(target, saved) {
     if (k === 'sw' && !(typeof v === 'number' && isFinite(v) && v >= 0)) continue;
     if (k === 'stroke2' && !validSpec(v, false)) continue;
     if (k === 'sw2' && !(v === null || (typeof v === 'number' && isFinite(v) && v > 0))) continue;
-    if (k === 'dbl') continue;     // the double-outline checkbox is per design, never remembered
+    if (k === 'dbl' || k === 'arch' || k === 'align') continue;   // per design (checkboxes), or restored from frontAlign
+    if (k === 'archShape' && !['std', 'vendor', 'custom'].includes(v)) continue;
+    if ((k === 'archW' || k === 'archH') && !(v === null || (typeof v === 'number' && isFinite(v) && v > 0))) continue;
+    if (k === 'tracking' && !(typeof v === 'number' && isFinite(v))) continue;
     target[k] = v;
   }
 }
@@ -121,6 +124,25 @@ function dblRows(prefix, st, d) {
 }
 let colorSelectFn = null;
 
+// Arched back name row: checkbox (automatic until clicked) + oval and tracking when on.
+function archRows(st, a) {
+  const auto = st.arch == null, on = a ? a.on : !!st.arch;
+  const why = a && a.found ? 'vendor name is arched' : 'vendor name is straight';
+  const std = `${ARCH_STD.w.toFixed(2)} × ${ARCH_STD.h.toFixed(2)}`;
+  const vo = a && a.vendorOval ? `${a.vendorOval.w.toFixed(2)} × ${a.vendorOval.h.toFixed(2)}` : '(none)';
+  return `<div class="lt-row"><label>Arch</label><div>
+      <label class="chk"><input type="checkbox" id="lt-arch" ${on ? 'checked' : ''}> Arched name</label>
+      ${auto ? `<span class="meta">auto · ${why}</span>` : `<span class="meta">set by you · ${why}</span> <button class="linkbtn" id="lt-arch-auto">auto</button>`}</div></div>
+    ${on ? `<div class="lt-row"><label>Oval</label><div>
+      <select id="lt-arch-shape">
+        <option value="std" ${st.archShape === 'std' ? 'selected' : ''}>Standard ${std}</option>
+        <option value="vendor" ${st.archShape === 'vendor' ? 'selected' : ''} ${a && a.vendorOval ? '' : 'disabled'}>Vendor's curve ${vo}</option>
+        <option value="custom" ${st.archShape === 'custom' ? 'selected' : ''}>Custom size</option></select>
+      ${st.archShape === 'custom' ? `<div class="lt-wh"><input id="lt-arch-w" type="number" min="1" step="0.01" value="${st.archW ?? ''}" placeholder="${ARCH_STD.w.toFixed(2)}"> × <input id="lt-arch-h" type="number" min="1" step="0.01" value="${st.archH ?? ''}" placeholder="${ARCH_STD.h.toFixed(2)}"> in</div>` : ''}</div></div>
+    <div class="lt-row"><label>Tracking</label><div><input id="lt-arch-track" type="number" step="5" value="${st.tracking ?? ARCH_STD.tracking}">
+      <span class="meta">Illustrator tracking (1/1000 em) along the arch</span></div></div>` : ''}`;
+}
+
 function styleBlock(prefix, st, title, opts = {}, spots) {
   colorSelectFn = (id, spec, none) => colorSelect(id, spec, none, spots);
   return `<fieldset class="lt-block"><legend>${title}</legend>
@@ -176,7 +198,7 @@ export function renderLivePanel(el, g, f, onChange) {
 
     <div ${ls.makeName || ls.makeNumber ? '' : 'class="dim"'}>
       <h4>Back</h4>
-      ${styleBlock('lt-name', shownName, 'Name', { dbl: spec?.dbl?.name }, spots)}
+      ${styleBlock('lt-name', shownName, 'Name', { dbl: spec?.dbl?.name, extra: archRows(ls.name, spec?.arch) }, spots)}
       ${styleBlock('lt-num', shownNum, 'Number', { dbl: spec?.dbl?.number }, spots)}
       <fieldset class="lt-block"><legend>Sizes & stacking</legend>
         ${ls.makeName ? hInput('nameH', p?.nameH ?? 2, 'Name height') : ''}
@@ -194,7 +216,8 @@ export function renderLivePanel(el, g, f, onChange) {
       <label class="chk"><input type="checkbox" id="lt-linked" ${ls.front.linked ? 'checked' : ''}> Same font, colors and stroke as the back number</label>
       ${ls.front.linked ? '' : styleBlock('lt-front', shownFront, 'Front style', { dbl: spec?.dbl?.front }, spots)}
       ${hInput('fH', spec?.entry?.frontStd ?? 4, 'Height')}
-      <div class="lt-row"><label>Alignment</label><div><select id="lt-align">${['right', 'center', 'left'].map(a => `<option value="${a}" ${ls.front.align === a ? 'selected' : ''}>${a[0].toUpperCase() + a.slice(1)}</option>`).join('')}</select></div></div>
+      <div class="lt-row"><label>Alignment</label><div><select id="lt-align">${['auto', 'right', 'center', 'left'].map(a => `<option value="${a}" ${ls.front.align === a ? 'selected' : ''}>${a === 'auto' ? `Auto${spec?.frontAuto ? ` (${spec.frontAuto})` : ''}` : a[0].toUpperCase() + a.slice(1)}</option>`).join('')}</select>
+        ${ls.front.align === 'auto' ? '<div class="meta">Centered when the vendor\'s number is centered on the chest; otherwise its right edge stays put.</div>' : ''}</div></div>
       ${spec?.front ? `<div class="hint">Position: ${esc(spec.front.from)}${spec.front.vendorH ? ` · vendor's number was ${spec.front.vendorH} in tall` : ''} · ${spec.front.rot === 180 ? 'upside down' : 'upright'}</div>` : ''}
     </div>
 
@@ -278,6 +301,18 @@ export function renderLivePanel(el, g, f, onChange) {
     if (au) au.onclick = () => { target.dbl = null; changed(); };
   };
   bindStyle('lt-name', ls.name);
+  const ar = $('#lt-arch');
+  if (ar) ar.onchange = () => { ls.name.arch = ar.checked; changed(); };
+  const aa = $('#lt-arch-auto');
+  if (aa) aa.onclick = () => { ls.name.arch = null; changed(); };
+  const ash = $('#lt-arch-shape');
+  if (ash) ash.onchange = () => { ls.name.archShape = ash.value; changed(); };
+  for (const [id, k] of [['#lt-arch-w', 'archW'], ['#lt-arch-h', 'archH']]) {
+    const i = $(id);
+    if (i) i.onchange = () => { const v = num(i.value); ls.name[k] = v != null && v > 0 ? v : null; changed(); };
+  }
+  const at = $('#lt-arch-track');
+  if (at) at.onchange = () => { const v = num(at.value); ls.name.tracking = v != null ? v : ARCH_STD.tracking; changed(); };
   bindStyle('lt-num', ls.number);
   bindStyle('lt-front', ls.front);
 }

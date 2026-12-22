@@ -239,3 +239,4 @@ main { padding: 20px 24px 40px; max-width: 1600px; margin: 0 auto; }
 .cmyk { display: flex; gap: 4px; }
 .cmyk input { width: 54px !important; }
 .design-panel .tabs button { padding: 6px 9px; }
+.lt-wh { margin-top: 6px; }

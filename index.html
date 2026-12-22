@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-21 · release 18</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-22 · release 19</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -223,6 +223,19 @@
     <li>Heights are measured to the outside of the outer outline, same as for a single stroke, so the letters get slightly smaller when it's on.</li>
   </ul>
   <p>In Illustrator the Appearance panel shows, top to bottom: Fill, Stroke (inner color), Stroke (outer color, wider), then the hidden fill.</p>
+  <h4>Arched back name</h4>
+  <p>The Name block has an <b>Arched name</b> checkbox. It works like Double outline: ticked automatically when the vendor's back name is arched (the note says <b>auto · vendor name is arched</b>), and you can tick or untick it yourself, or click <b>auto</b> to go back.</p>
+  <ul>
+    <li><b>How it's built:</b> NAME is type on an oval path, each letter turned to follow the curve (Rainbow), the middle of the letters on the path, centered on the top of the oval, with extra tracking. Fill, stroke and double outline work as usual.</li>
+    <li><b>Oval:</b> <b>Standard</b> is the 14.41 × 8.07 in oval used in the finished SLBB119 files (adult and youth). <b>Vendor's curve</b> uses an oval of the same shape that bends as much as the vendor's arch. <b>Custom size</b> lets you type the width and height.</li>
+    <li><b>Tracking:</b> Illustrator tracking along the arch, 30 by default.</li>
+    <li><b>Name height is one letter's height</b> (plus its outline), never the height of the whole arched word or the oval, so arched names come out the same letter size as straight ones.</li>
+    <li><b>Placement:</b> the letter at the top of the arch fills the name's slot. The top of that letter sits on the SKU's name line, and the gap to the number is measured from its bottom. The ends of the arch curve down toward the number.</li>
+    <li>Only upward arches are built. A vendor name that curves the other way is made straight, with a note.</li>
+  </ul>
+  <p>In Illustrator the name is one path-type object; select it with the Type tool to edit the text. Its Type on a Path options show <b>Baseline</b> alignment with a baseline shift that puts the letter middles on the path, which looks the same as <b>Center</b>.</p>
+  <h4>Outlines drawn as shapes</h4>
+  <p>Some vendor files draw the outline as a filled ring behind the letters instead of a stroke (e.g. the SLBB119 reversible jerseys). The site removes the ring with the letters and uses it as the stroke: its color, and a weight of twice the ring's width.</p>
   <p class="tip">Spot colors go by name. If a file has its own version of a swatch (e.g. the vendor's KellyGreen), Illustrator uses that file's swatch, and the preview shows it the same way.</p>
   <h4>Back placement</h4>
   <ul>
@@ -231,7 +244,12 @@
     <li><b>Sizes &amp; stacking</b>: name height, number height, gap, and whether the name sits above or below the number. Leave them blank for the SKU standard.</li>
   </ul>
   <h4>Front number</h4>
-  <p>Placed exactly where the vendor's front number was. <b>Same font, colors and stroke as the back number</b> is on by default. Set the <b>Height</b> and the <b>Alignment</b> (right, center or left edge stays put).</p>
+  <p>Placed at the top of the vendor's front number. <b>Same font, colors and stroke as the back number</b> is on by default. Set the <b>Height</b> and the <b>Alignment</b>:</p>
+  <ul>
+    <li><b>Auto</b> (default): if the vendor's number is centered on the front panel, the 00 is centered on the panel's center line (measured from the garment's cut shape at the number's height). If the vendor's number is off to one side, its right edge stays put. The dropdown shows which one it picked, e.g. <b>Auto (center)</b>.</li>
+    <li><b>Right</b>, <b>Center</b> or <b>Left</b>: that edge (or the middle) of the vendor's number stays put.</li>
+  </ul>
+  <p class="tip">A wider or taller 00 than the vendor's number grows from that anchor, so with Right it spreads to the left. Use Auto or Center for chest-centered numbers.</p>
   <h4>Many designs at once</h4>
   <p><b>Use these fonts &amp; placement for every design</b> copies fonts, the Make ticks, placement and alignment to all designs. Each design keeps its own colors and stroke weights.</p>
 </section>
@@ -346,6 +364,8 @@
     <dt>Something that should stay was removed</dt><dd>Switch it off on the Remove tab. Changes apply to all sizes of the design.</dd>
     <dt>Sizes of one order show up as separate designs</dt><dd>The file names don't follow the vendor pattern. Rename them to match (<code>ORDER.1_SIZE</code>, <code>ORDER.2_SIZE</code>…) and load again.</dd>
     <dt>"Font … is not installed on this computer"</dt><dd>Install the font on the Mac running Illustrator, then run LiveTextBatch again with <b>Skip files that already have an .ai</b> on.</dd>
+    <dt>The arched name isn't arched (or a straight name came out arched)</dt><dd>Tick or untick <b>Arched name</b> in the Name block. To match a different curve, pick <b>Vendor's curve</b> or <b>Custom size</b> under Oval.</dd>
+    <dt>The vendor's outline was left behind, or the live text has no stroke</dt><dd>The site recognizes outlines drawn as a stroke, or as a filled ring the same distance outside the letters all round. Other ways of drawing an outline aren't recognized yet; send the file over.</dd>
     <dt>A double outline wasn't picked up (or was picked up by mistake)</dt><dd>Tick or untick <b>Double outline</b> in that line's style block and set the outer color and weight. The site looks for a second, wider outline of the same letters drawn under the first; vendor files built another way may not be recognized.</dd>
     <dt>The Live text tab is blank, or shows "settings couldn't be shown"</dt><dd>Click <b>Reset Live text settings</b> on the tab. That puts this browser's saved fonts, colors and stroke weights back to the defaults. (Release 14 and earlier could save a broken color after changing a detected CMYK color; fixed in Release 15.)</dd>
     <dt>Illustrator crashed partway through LiveTextBatch</dt><dd>Reopen Illustrator and run LiveTextBatch again on the same folder with <b>Skip files that already have an .ai</b> on; finished files are skipped. Send the folder and <code>LiveTextBatch_log.txt</code> in if it happens again: the log's last lines show the step it stopped at.</dd>
@@ -375,7 +395,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=25"></script>
-<script type="module" src="js/app.js?v=25"></script>
+<script src="js/help.js?v=27"></script>
+<script type="module" src="js/app.js?v=27"></script>
 </body>
 </html>

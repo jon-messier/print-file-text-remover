@@ -260,6 +260,52 @@
             return { frame: tf, spec: spec, hasStroke: hasStroke, hasStroke2: hasStroke2, half: edge / 2, label: label };
         }
 
+        function makeArchLine(spec, arch, layer, X, slotTop, rot) {
+            var label = "back name (arched)";
+            var L = makeLine(spec, layer, label);              // straight first: font size from one letter's height
+            var size = charAttrs(L.frame).size;
+            var b = measureInk(L.frame);                         // relative to the baseline at y = 0
+            var inkH = b[1] - b[3], inkMid = (b[1] + b[3]) / 2;
+            L.frame.remove();
+            var rx = arch.w * PT_PER_IN / 2, ry = arch.h * PT_PER_IN / 2, s = rot === 180 ? -1 : 1;
+            // the middle of the top letter (the arch top) sits half a letter + half the outline below the slot top
+            var ax = X, ay = slotTop - s * (L.half + inkH / 2);
+            // oval starting at its bottom, running so the text along its top reads left to right
+            // (for 180 the whole thing is turned around the arch top)
+            var K = 0.5522847498;
+            var P = [[0, -2 * ry, -1, 0, rx], [-rx, -ry, 0, 1, ry], [0, 0, 1, 0, rx], [rx, -ry, 0, -1, ry]];
+            log(label + ": oval " + round(arch.w, 3) + " x " + round(arch.h, 3) + " in, tracking " + arch.tracking);
+            var path = layer.pathItems.add();
+            var anchors = [];
+            for (var i = 0; i < 4; i++) anchors.push([ax + s * P[i][0], ay + s * P[i][1]]);
+            path.setEntirePath(anchors);
+            path.closed = true;
+            for (i = 0; i < 4; i++) {
+                var pp = path.pathPoints[i], tx = s * P[i][2], ty = s * P[i][3], len = K * P[i][4];
+                pp.rightDirection = [anchors[i][0] + tx * len, anchors[i][1] + ty * len];
+                pp.leftDirection = [anchors[i][0] - tx * len, anchors[i][1] - ty * len];
+                pp.pointType = PointType.SMOOTH;
+            }
+            path.filled = false; path.stroked = false;
+            var tf = layer.textFrames.pathText(path);
+            tf.contents = spec.text;
+            charAttrs(tf).textFont = app.textFonts.getByName(spec.font);
+            charAttrs(tf).size = size;
+            charAttrs(tf).horizontalScale = 100;
+            charAttrs(tf).verticalScale = 100;
+            charAttrs(tf).tracking = arch.tracking;
+            charAttrs(tf).baselineShift = -inkMid;             // letter middles on the path ("center")
+            var k = new GrayColor(); k.gray = 100;
+            charAttrs(tf).fillColor = k;
+            charAttrs(tf).strokeColor = new NoColor();
+            tf.textRange.paragraphAttributes.justification = Justification.CENTER;
+            app.redraw();
+            var o = measureInk(tf), top = s > 0 ? o[1] : o[3];
+            log(label + ": " + round(size, 3) + " pt, top of arch " + round((s > 0 ? top + L.half - slotTop : slotTop - (top - L.half)) / PT_PER_IN, 3) + " in from the slot top (0 = exact)");
+            L.frame = tf; L.arched = true;
+            return L;
+        }
+
         function setStrokeDefaults(col, wgt) {
             doc.defaultStroked = true;
             doc.defaultStrokeColor = col;
@@ -385,12 +431,19 @@
             for (i = 0; i < slots.length; i++) {
                 var role = slots[i][0], h = slots[i][1], src2 = role === "name" ? result.name : result.number;
                 if (used[i]) {
-                    var L = makeLine({ text: src2.text, font: src2.font, height: h, sw: src2.sw, fill: src2.fill, stroke: src2.stroke }, layer, "back " + role);
+                    var lineSpec = { text: src2.text, font: src2.font, height: h, sw: src2.sw, fill: src2.fill, stroke: src2.stroke, stroke2: src2.stroke2, sw2: src2.sw2 };
+                    var L;
+                    if (role === "name" && src2.arch) {
+                        L = makeArchLine(lineSpec, src2.arch, layer, X, rot === 180 ? T + off * PT_PER_IN : T - off * PT_PER_IN, rot);
+                        made.push(L.frame);
+                    } else {
+                    L = makeLine(lineSpec, layer, "back " + role);
                     made.push(L.frame);
                     if (rot === 180) L.frame.rotate(180);
                     var b = measureInk(L.frame);
                     var dy = rot === 180 ? (T + off * PT_PER_IN + L.half) - b[3] : (T - off * PT_PER_IN - L.half) - b[1];
                     L.frame.translate(X - (b[0] + b[2]) / 2, dy);
+                    }
                     built.push(L);
                 }
                 off += h + s.gap;
@@ -408,7 +461,7 @@
             var f = result.front, ab = AB, rot = f.rot;
             var X = ab[0] + f.x * PT_PER_IN, T = ab[1] - f.top * PT_PER_IN;
             log("front: target X " + round(X, 2) + " T " + round(T, 2) + " rot " + rot + " align " + f.align);
-            var L = makeLine({ text: f.text, font: f.font, height: f.height, sw: f.sw, fill: f.fill, stroke: f.stroke }, layer, "front number");
+            var L = makeLine({ text: f.text, font: f.font, height: f.height, sw: f.sw, fill: f.fill, stroke: f.stroke, stroke2: f.stroke2, sw2: f.sw2 }, layer, "front number");
             made.push(L.frame);
             setJustification(L.frame, f.align);
             if (rot === 180) L.frame.rotate(180);

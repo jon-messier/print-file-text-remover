@@ -508,6 +508,51 @@ function findOutlines(run, shapes) {
   return per;
 }
 
+// Outline drawn as a filled shape behind the letters (an offset ring, either one per letter or one
+// around the whole word), in another color. Its edge sits the same distance m beyond the letters on
+// every side, which is what a stroke of 2m centred on the letters shows. Returns
+// { shapes, width (stream units), color } or null. Small pieces of the same color inside it drawn
+// just before (gaps the ring encloses between letters) go with it.
+function findFillOutline(run, shapes) {
+  const h = Math.max(...run.map(H)) || 1;
+  const first = Math.min(...run.map(s => s.idx));
+  const cand = shapes.filter(s => FILL_OPS.has(s.op) && !s.clip && s.idx < first && first - s.idx < 200 && s.fill !== run[0].fill);
+  const margins = (o, b) => [b[0] - o.bbox[0], b[1] - o.bbox[1], o.bbox[2] - b[2], o.bbox[3] - b[3]];
+  const even = ms => {
+    const m = ms.reduce((a, b) => a + b, 0) / 4;
+    return m > 0.02 * h && m < 0.3 * h && ms.every(x => Math.abs(x - m) < Math.max(0.3 * m, 0.01 * h)) ? m : null;
+  };
+  let shapesOut = null, m = null;
+  const ux = unionBox(run);
+  for (const o of cand) {
+    const mm = even(margins(o, ux));
+    if (mm != null && (!shapesOut || o.idx > shapesOut[0].idx)) { shapesOut = [o]; m = mm; }
+  }
+  if (!shapesOut && run.length > 1) {
+    const used = new Set(), per = [], ms = [];
+    for (const g of run) {
+      let best = null, bm = null;
+      for (const o of cand) {
+        if (used.has(o.idx) || (per.length && o.fill !== per[0].fill)) continue;
+        const mm = even(margins(o, g.bbox));
+        if (mm != null && (!best || o.idx > best.idx)) { best = o; bm = mm; }
+      }
+      if (!best) { per.length = 0; break; }
+      used.add(best.idx); per.push(best); ms.push(bm);
+    }
+    if (per.length) {
+      const avg = ms.reduce((a, b) => a + b, 0) / ms.length;
+      if (ms.every(x => Math.abs(x - avg) < 0.25 * avg)) { shapesOut = per; m = avg; }
+    }
+  }
+  if (!shapesOut) return null;
+  const color = shapesOut[0].fill, ob = unionBox(shapesOut), area = (ob[2] - ob[0]) * (ob[3] - ob[1]);
+  const inside = cand.filter(s => !shapesOut.includes(s) && s.fill === color &&
+    s.bbox[0] >= ob[0] && s.bbox[1] >= ob[1] && s.bbox[2] <= ob[2] && s.bbox[3] <= ob[3] &&
+    (s.bbox[2] - s.bbox[0]) * (s.bbox[3] - s.bbox[1]) < 0.2 * area);
+  return { shapes: [...shapesOut, ...inside], width: 2 * m, color };
+}
+
 // Double outline: a second, wider stroke of the same letter shapes drawn before the visible
 // outline, in another color (the vendor draws it with a hidden copy of the letters). Returns
 // { strokes, extra } - extra = every shape of that underlay (to delete with the letters) - or null.
@@ -532,6 +577,60 @@ function findSecondOutline(run, outlines, shapes) {
   const copies = shapes.filter(s => FILL_OPS.has(s.op) && !s.clip && !glyphIds.has(s.idx) && s.idx > from && s.idx < to &&
     run.some(g => g.nsub === s.nsub && near(s, g, 0.1 * h)));
   return { strokes, extra: [...strokes, ...copies] };
+}
+
+// Arched lettering: letters whose centres sit on a circle arc, each turned to follow it.
+// Returns null for straight text, or (page points, y up):
+//   { cx, cy, r (centre-to-letter-middle radius), u (unit vector from the centre to the arch top),
+//     letterH (one letter's height, measured along the radius), spanDeg, apexBox (the letter
+//     box at the top of the arch - where the name's height and gap are measured) }
+function fitArch(run, ctm) {
+  if (run.length < 3) return null;
+  const gl = run.map(g => {
+    const pts = g.polys.flat().map(p => tp(ctm, p[0], p[1]));
+    const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+    return { pts, c: [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] };
+  });
+  // least-squares circle through the letter centres
+  const n = gl.length; let mx = 0, my = 0;
+  for (const g of gl) { mx += g.c[0] / n; my += g.c[1] / n; }
+  let suu = 0, svv = 0, suv = 0, e = 0, f = 0;
+  for (const g of gl) { const u = g.c[0] - mx, v = g.c[1] - my; suu += u * u; svv += v * v; suv += u * v; e += (u * u * u + u * v * v) / 2; f += (v * v * v + v * u * u) / 2; }
+  const det = suu * svv - suv * suv;
+  if (!(Math.abs(det) > 1e-9)) return null;
+  const uc = (e * svv - suv * f) / det, vc = (suu * f - suv * e) / det;
+  const cx = uc + mx, cy = vc + my, r = Math.sqrt(uc * uc + vc * vc + (suu + svv) / n);
+  if (!isFinite(r)) return null;
+  // measure each letter along the radius (height) and across it (width)
+  const per = gl.map(g => {
+    const a = Math.atan2(g.c[1] - cy, g.c[0] - cx), ur = [Math.cos(a), Math.sin(a)];
+    const rs = g.pts.map(p => (p[0] - cx) * ur[0] + (p[1] - cy) * ur[1]);
+    const ts = g.pts.map(p => -(p[0] - cx) * ur[1] + (p[1] - cy) * ur[0]);
+    const ys = g.pts.map(p => p[1]);
+    return { a, h: Math.max(...rs) - Math.min(...rs), w: Math.max(...ts) - Math.min(...ts), d: Math.hypot(g.c[0] - cx, g.c[1] - cy), boxH: Math.max(...ys) - Math.min(...ys) };
+  });
+  const hs = per.map(q => q.h).sort((a, b) => a - b), letterH = hs[Math.floor(hs.length / 2)];
+  const resid = Math.max(...per.map(q => Math.abs(q.d - r)));
+  const first = gl[0].c, last = gl[n - 1].c, chord = Math.hypot(last[0] - first[0], last[1] - first[1]);
+  if (!(r > chord / 2)) return null;
+  const sagitta = r - Math.sqrt(r * r - chord * chord / 4);
+  // the arch top: direction from the centre to the middle of the letters
+  let sx = 0, sy = 0; for (const q of per) { sx += Math.cos(q.a); sy += Math.sin(q.a); }
+  const ul = Math.hypot(sx, sy), u = [sx / ul, sy / ul];
+  const spanDeg = Math.abs(Math.atan2(Math.sin(per[n - 1].a - per[0].a), Math.cos(per[n - 1].a - per[0].a))) * 180 / Math.PI;
+  // a real arch: clearly curved, letters right on the circle, arch top pointing up or down the page
+  // turned letters stand taller in an upright box than along their own radius; straight letters
+  // with uneven heights can fit a circle too, but aren't turned
+  const ends = [per[0], per[n - 1]], turn = ends.reduce((t, q) => t + (q.boxH - q.h), 0) / 2;
+  if (typeof process !== 'undefined' && process.env && process.env.ARCHDBG) console.log('arch?', { n, r: r / 72, sag: sagitta / letterH, resid: resid / letterH, u, spanDeg, turn: turn / letterH });
+  if (sagitta < 0.08 * letterH || resid > 0.06 * letterH || Math.abs(u[1]) < 0.9 || spanDeg > 150 || turn < 0.04 * letterH) return null;
+  const ax = cx + u[0] * r, ay = cy + u[1] * r;
+  const mid = per.reduce((b, q) => Math.abs(Math.atan2(Math.sin(q.a - Math.atan2(u[1], u[0])), Math.cos(q.a - Math.atan2(u[1], u[0])))) <
+    Math.abs(Math.atan2(Math.sin(b.a - Math.atan2(u[1], u[0])), Math.cos(b.a - Math.atan2(u[1], u[0])))) ? q : b);
+  return {
+    cx, cy, r, u, letterH, spanDeg: +spanDeg.toFixed(1),
+    apexBox: [ax - mid.w / 2, ay - letterH / 2, ax + mid.w / 2, ay + letterH / 2],
+  };
 }
 
 function isolated(run, shapes) {
@@ -625,9 +724,11 @@ export async function analyzePDF(bytes) {
         const wordShape = run0.length === 1 && W(run0[0]) / Math.max(H(run0[0]), 1e-6) >= 1.6; // script word drawn as one shape
         const allSimple = run0.every(s => s.nsub <= 4) || (wordShape && run0[0].nsub <= 60);
         if (!allSimple) continue;
-        const outlines = findOutlines(run0, shapes);
+        let outlines = findOutlines(run0, shapes);
+        const fillOl = outlines.length ? null : findFillOutline(run0, shapes);
+        if (fillOl) outlines = fillOl.shapes;
         const outline = outlines[0] || null;
-        const second = findSecondOutline(run0, outlines, shapes);
+        const second = fillOl ? null : findSecondOutline(run0, outlines, shapes);
         const h = Math.max(...run0.map(H));
         const hIn = h * sc / 72;
         const n = run0.length;
@@ -649,13 +750,15 @@ export async function analyzePDF(bytes) {
           fp: fingerprint(run),
           // for live-text replacement: visible box = glyph fills + half the outline stroke
           glyphBox: (() => { const gb = boxes.slice(0, run.length); return [Math.min(...gb.map(b => b[0])), Math.min(...gb.map(b => b[1])), Math.max(...gb.map(b => b[2])), Math.max(...gb.map(b => b[3]))]; })(),
-          strokeWidthPt: outline ? outline.lwPt * sc : 0,
+          strokeWidthPt: fillOl ? fillOl.width * sc : outline ? outline.lwPt * sc : 0,
           fillColor: resolveColor(doc, res, run[0].fill),
-          strokeColor: outline ? resolveColor(doc, res, outline.stroke) : null,
+          strokeColor: fillOl ? resolveColor(doc, res, fillOl.color) : outline ? resolveColor(doc, res, outline.stroke) : null,
+          outlineIsFill: !!fillOl,
           // double outline (outer stroke is centred on the same path, so it shows (w2 - w) / 2 beyond the inner one)
           extra,
           stroke2WidthPt: second ? second.strokes[0].lwPt * sc : 0,
           stroke2Color: second ? resolveColor(doc, res, second.strokes[0].stroke) : null,
+          arch: fitArch(run, ctm),
         });
       }
       for (const x of xobjs) {
@@ -1023,6 +1126,23 @@ export function colourMap(analysis, ppi, makeCanvas) {
     if (px[p + 3] === 255 && px[p + 2] === 77) { const id = (px[p] - 1) + (px[p + 1] - 1) * 250; if (id >= 0 && id < keys.length) counts[id]++; }
   }
   return { W, H: Hh, ppi, keys, info, counts, occ };
+}
+
+// Left/right edges of the garment panel around (xIn, yIn) (inches from the artboard's top-left):
+// walk out along that row until 0.75 in of unpainted artboard. Returns {l, r, c} in inches, or null.
+export function panelSpan(map, xIn, yIn) {
+  const { W, H, ppi, occ } = map;
+  const y = Math.round(yIn * ppi), x0 = Math.round(xIn * ppi), gap = Math.ceil(0.75 * ppi);
+  if (y < 0 || y >= H || x0 < 0 || x0 >= W) return null;
+  const edge = dir => {
+    let last = x0, empty = 0;
+    for (let x = x0; x >= 0 && x < W; x += dir) {
+      if (occ[y * W + x]) { last = x; empty = 0; } else if (++empty >= gap) break;
+    }
+    return last;
+  };
+  const l = edge(-1) / ppi, r = (edge(1) + 1) / ppi;
+  return { l, r, c: (l + r) / 2 };
 }
 
 // Best spot for a w x h (inches) block in empty space: as far as possible from any artwork
