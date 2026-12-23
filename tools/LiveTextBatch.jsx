@@ -157,25 +157,50 @@
         if (result.logos && result.logos.count) moveLogos(artLayer, result.logos);
         try { doc.activeLayer = artLayer; } catch (e) {}
 
+        // The page drew the separated logos last, so they're normally the topmost items of the
+        // artwork layer. Some vendor files wrap the whole page in one object, and Illustrator then
+        // nests everything (logos too) inside a group, so each logo is looked for by where the page
+        // says it is and how big it is: the shallowest, topmost item that matches, looking inside
+        // only the groups that cover that spot.
         function moveLogos(layer, L) {
-            var n = L.count, items = [], k;
-            if (layer.pageItems.length < n) { warnings.push("couldn't find the separated logos; they stay at the top of the artwork layer."); return; }
-            for (k = 0; k < n; k++) items.push(layer.pageItems[k]);          // [0] = topmost = drawn last
-            for (k = 0; k < n; k++) {
-                var b = L.boxes[n - 1 - k], gb = items[k].geometricBounds;     // [left, top, right, bottom]
-                var x = (gb[0] - AB[0]) / PT_PER_IN, y = (AB[1] - gb[1]) / PT_PER_IN;
-                var w = (gb[2] - gb[0]) / PT_PER_IN, h = (gb[1] - gb[3]) / PT_PER_IN;
-                if (Math.abs(x - b[0]) > 0.25 || Math.abs(y - b[1]) > 0.25 || Math.abs(w - b[2]) > 0.25 || Math.abs(h - b[3]) > 0.25) {
-                    warnings.push("logo " + (n - k) + " wasn't where the web page expected (" + round(x, 2) + ", " + round(y, 2) + " in); logos stay at the top of the artwork layer.");
-                    log("logos: item " + k + " at " + round(x, 2) + "," + round(y, 2) + " " + round(w, 2) + "x" + round(h, 2) + ", expected " + b.join(","));
-                    return;
-                }
+            var n = L.count, TOL = 0.25, found = [], used = [], k, missing = 0;
+            function inch(it) {
+                var gb = it.geometricBounds;     // [left, top, right, bottom]
+                return [(gb[0] - AB[0]) / PT_PER_IN, (AB[1] - gb[1]) / PT_PER_IN, (gb[2] - gb[0]) / PT_PER_IN, (gb[1] - gb[3]) / PT_PER_IN];
             }
+            function isUsed(it) { for (var u = 0; u < used.length; u++) if (used[u] === it) return true; return false; }
+            function find(b) {
+                var queue = [], i, guard = 0;
+                for (i = 0; i < layer.pageItems.length; i++) queue.push(layer.pageItems[i]);
+                while (queue.length && guard++ < 20000) {
+                    var it = queue.shift(), r;
+                    if (isUsed(it)) continue;
+                    try { r = inch(it); } catch (e) { continue; }
+                    if (Math.abs(r[0] - b[0]) <= TOL && Math.abs(r[1] - b[1]) <= TOL && Math.abs(r[2] - b[2]) <= TOL && Math.abs(r[3] - b[3]) <= TOL) return it;
+                    if (it.typename === "GroupItem" && r[0] <= b[0] + TOL && r[1] <= b[1] + TOL &&
+                        r[0] + r[2] >= b[0] + b[2] - TOL && r[1] + r[3] >= b[1] + b[3] - TOL)
+                        for (i = 0; i < it.pageItems.length; i++) queue.push(it.pageItems[i]);
+                }
+                return null;
+            }
+            for (k = n - 1; k >= 0; k--) {               // topmost (drawn last) first
+                var it = find(L.boxes[k]);
+                if (it) { used.push(it); found.push(it); }
+                else { missing++; warnings.push("logo " + (k + 1) + " wasn't found at " + L.boxes[k][0] + ", " + L.boxes[k][1] + " in (" + L.boxes[k][2] + " x " + L.boxes[k][3] + " in); it stays in the artwork."); }
+            }
+            if (missing) {
+                var top = [];
+                for (k = 0; k < Math.min(layer.pageItems.length, 6); k++) {
+                    try { var r0 = inch(layer.pageItems[k]); top.push(layer.pageItems[k].typename + " " + round(r0[0], 2) + "," + round(r0[1], 2) + " " + round(r0[2], 2) + "x" + round(r0[3], 2)); } catch (e) {}
+                }
+                log("logos: artwork layer has " + layer.pageItems.length + " top-level items: " + top.join(" | "));
+            }
+            if (!found.length) return;
             var lg = doc.layers.add();
             lg.name = "Logos";
             try { lg.move(layer, ElementPlacement.PLACEBEFORE); } catch (e) {}
-            for (k = 0; k < n; k++) items[k].move(lg, ElementPlacement.PLACEATEND); // keeps their stacking order
-            log("logos: moved " + n + " to the Logos layer");
+            for (k = 0; k < found.length; k++) found[k].move(lg, ElementPlacement.PLACEATEND); // keeps their stacking order
+            log("logos: moved " + found.length + " of " + n + " to the Logos layer");
         }
 
         // ---------------------------------------------------------------- colors (v12)

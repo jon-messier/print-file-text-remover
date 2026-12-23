@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-22 · release 19</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-23 · release 20</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -350,7 +350,7 @@
     <dt>Reference color: the most-used color isn't a named swatch</dt><dd>The vendor used plain RGB or a custom color. Pick the swatch (or a custom color) on the Color ref tab.</dd>
     <dt>Reference color: only … in of empty space</dt><dd>The square fits, but close to a cut line. Check it in Illustrator.</dd>
     <dt>Separating the logos changed how … pixels look</dt><dd>A logo was partly hidden by its panel or blended with the art behind it. Look at it, or switch that logo off on the Logos tab.</dd>
-    <dt>Logo … wasn't where the web page expected</dt><dd>(LiveTextBatch log) The logos are still separated and on top of the artwork, just not moved to the Logos layer. Move them by hand.</dd>
+    <dt>Logo … wasn't found</dt><dd>(LiveTextBatch log) The script looks for each separated logo by the position and size the web page measured, even when Illustrator has nested the artwork inside a group (some vendor files wrap the whole page in one object). A logo it can't match stays separated and on top of the artwork, just not on the Logos layer: move it by hand. The log lists the artwork layer's top items to help track it down.</dd>
     <dt>Pick a font / pick a fill color</dt><dd>Live text can't be built until it's set on the Live text tab.</dd>
     <dt>Vendor's … isn't a production swatch</dt><dd>The vendor used a plain RGB or CMYK color, so your color from the Live text tab is used instead.</dd>
   </dl>
@@ -395,7 +395,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=27"></script>
-<script type="module" src="js/app.js?v=27"></script>
+<script src="js/help.js?v=28"></script>
+<script type="module" src="js/app.js?v=28"></script>
 </body>
 </html>

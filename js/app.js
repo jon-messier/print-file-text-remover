@@ -1,9 +1,9 @@
-import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=27';
-import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=27';
-import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=27';
-import { fileSpec } from './livetext.js?v=27';
-import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=27';
-import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=27';
+import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=28';
+import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=28';
+import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=28';
+import { fileSpec } from './livetext.js?v=28';
+import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=28';
+import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=28';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;

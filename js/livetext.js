@@ -1,8 +1,8 @@
 // Live text: works out, for each print file, exactly what LiveTextBuilder v12 would build
 // (SKU/size detection, presets, stacking, front alignment), and where. The Illustrator
 // batch script reads the resulting manifest and builds the real text.
-import { panelSpan } from './engine.js?v=27';
-import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=27';
+import { panelSpan } from './engine.js?v=28';
+import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=28';
 
 export { LIBRARY };
 export const PT = 72;

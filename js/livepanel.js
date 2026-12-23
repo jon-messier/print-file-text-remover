@@ -1,5 +1,5 @@
 // "Live text" tab of the design panel + font access + preview drawing.
-import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor, ARCH_STD } from './livetext.js?v=27';
+import { LIBRARY, defaultSettings, fileSpec, specLabel, specCSS, layout, drawPreview, presetFor, ARCH_STD } from './livetext.js?v=28';
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const LS_KEY = 'ltb-web-defaults-v1';
