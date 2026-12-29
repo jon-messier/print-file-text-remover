@@ -15,7 +15,7 @@
     <span class="logo" aria-hidden="true">N</span>
     <div>
       <h1>Print File Text Remover</h1>
-      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-23 · release 20</span></p>
+      <p class="sub">Removes the name and number lettering and plans the NAME / 00 live text · <span id="build" class="build">Build 2026-12-29 · release 21</span></p>
     </div>
   </div>
   <div class="top-actions">
@@ -196,6 +196,7 @@
   <p>Open the <b>Live text</b> tab in the right panel. Settings apply to every size of the design.</p>
   <h4>SKU</h4>
   <p>Shows the SKU and size found from the file or folder name (and artboard). If it says <b>not detected</b> or <b>no preset</b>, the script has no standard placement for it; use <b>Where vendor's text was</b> instead.</p>
+  <p>Some SKUs have presets measured from finished production files (so far <b>SLBB121Y</b> and <b>SLSC102Y</b>). With the standard placement they put the name, back number <i>and</i> front number exactly where the finished files have them; the position hint says <b>SKU preset (finished files…)</b>. Vendor positions vary from order to order, so these are more consistent than <b>Where vendor's text was</b>.</p>
   <h4>Fonts</h4>
   <ol>
     <li>Click <b>Use fonts from this computer</b>. Chrome asks permission once.</li>
@@ -346,11 +347,12 @@
     <dt>No … found here, but other sizes of this design have one</dt><dd>Check that size; the lettering may be drawn differently.</dd>
     <dt>Pixel check failed</dt><dd>Something outside the removed lettering changed. Don't use that file without a close look.</dd>
     <dt>Couldn't process this file</dt><dd>The PDF couldn't be read. It's copied to the zip unchanged; handle it by hand.</dd>
-    <dt>No measured placement / no preset</dt><dd>The SKU or size has no standard position. Use <b>Where vendor's text was</b>, or ask for the SKU to be measured.</dd>
+    <dt>No measured placement / no preset</dt><dd>The SKU or size has no standard position. Use <b>Where vendor's text was</b>, or send a set of finished .ai files for that SKU (all sizes) so presets can be measured from them.</dd>
     <dt>Reference color: the most-used color isn't a named swatch</dt><dd>The vendor used plain RGB or a custom color. Pick the swatch (or a custom color) on the Color ref tab.</dd>
     <dt>Reference color: only … in of empty space</dt><dd>The square fits, but close to a cut line. Check it in Illustrator.</dd>
     <dt>Separating the logos changed how … pixels look</dt><dd>A logo was partly hidden by its panel or blended with the art behind it. Look at it, or switch that logo off on the Logos tab.</dd>
     <dt>Logo … wasn't found</dt><dd>(LiveTextBatch log) The script looks for each separated logo by the position and size the web page measured, even when Illustrator has nested the artwork inside a group (some vendor files wrap the whole page in one object). A logo it can't match stays separated and on top of the artwork, just not on the Logos layer: move it by hand. The log lists the artwork layer's top items to help track it down.</dd>
+    <dt>A lettering logo's fill moved but its outline stayed</dt><dd>The site moves an outline with its letters when it's drawn as one stroke around the word, one per letter, a few strokes around chunks of the word (e.g. "W" + "AXPOOL"), or a filled ring. Anything else stays in the artwork; send the file over. Lettering logos land on the Logos layer as a plain group (the script removes the clipping box Illustrator adds).</dd>
     <dt>Pick a font / pick a fill color</dt><dd>Live text can't be built until it's set on the Live text tab.</dd>
     <dt>Vendor's … isn't a production swatch</dt><dd>The vendor used a plain RGB or CMYK color, so your color from the Live text tab is used instead.</dd>
   </dl>
@@ -395,7 +397,7 @@
   </div>
 </dialog>
 
-<script src="js/help.js?v=28"></script>
-<script type="module" src="js/app.js?v=28"></script>
+<script src="js/help.js?v=31"></script>
+<script type="module" src="js/app.js?v=31"></script>
 </body>
 </html>

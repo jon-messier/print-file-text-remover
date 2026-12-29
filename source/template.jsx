@@ -126,7 +126,7 @@
         // says it is and how big it is: the shallowest, topmost item that matches, looking inside
         // only the groups that cover that spot.
         function moveLogos(layer, L) {
-            var n = L.count, TOL = 0.25, found = [], used = [], k, missing = 0;
+            var n = L.count, TOL = 0.25, found = [], foundIdx = [], used = [], k, missing = 0;
             function inch(it) {
                 var gb = it.geometricBounds;     // [left, top, right, bottom]
                 return [(gb[0] - AB[0]) / PT_PER_IN, (AB[1] - gb[1]) / PT_PER_IN, (gb[2] - gb[0]) / PT_PER_IN, (gb[1] - gb[3]) / PT_PER_IN];
@@ -148,7 +148,7 @@
             }
             for (k = n - 1; k >= 0; k--) {               // topmost (drawn last) first
                 var it = find(L.boxes[k]);
-                if (it) { used.push(it); found.push(it); }
+                if (it) { used.push(it); found.push(it); foundIdx.push(k); }
                 else { missing++; warnings.push("logo " + (k + 1) + " wasn't found at " + L.boxes[k][0] + ", " + L.boxes[k][1] + " in (" + L.boxes[k][2] + " x " + L.boxes[k][3] + " in); it stays in the artwork."); }
             }
             if (missing) {
@@ -164,6 +164,23 @@
             try { lg.move(layer, ElementPlacement.PLACEBEFORE); } catch (e) {}
             for (k = 0; k < found.length; k++) found[k].move(lg, ElementPlacement.PLACEATEND); // keeps their stacking order
             log("logos: moved " + found.length + " of " + n + " to the Logos layer");
+            // Lettering logos come in as a clip group: Illustrator turns the box the web page gave
+            // them into a clipping rectangle, which clips nothing (the page sized it to fit the
+            // outlines). Release it and delete the rectangle so they're a plain group.
+            for (k = 0; k < found.length; k++) {
+                if (!L.kinds || L.kinds[foundIdx[k]] !== "text") continue;
+                try {
+                    var g = found[k], cp = null;
+                    if (g.typename !== "GroupItem" || !g.clipped) continue;
+                    for (var q = 0; q < g.pageItems.length; q++) {
+                        var pi = g.pageItems[q];
+                        if ((pi.typename === "PathItem" && pi.clipping) || (pi.typename === "CompoundPathItem" && pi.pathItems.length && pi.pathItems[0].clipping)) { cp = pi; break; }
+                    }
+                    g.clipped = false;
+                    if (cp) cp.remove();
+                    log("logos: logo " + (foundIdx[k] + 1) + " (lettering) clipping box removed");
+                } catch (e) { log("logos: couldn't remove the clipping box of logo " + (foundIdx[k] + 1) + ": " + e); }
+            }
         }
 
         // ---------------------------------------------------------------- colors (v12)

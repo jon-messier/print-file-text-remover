@@ -1,13 +1,16 @@
 // Live text: works out, for each print file, exactly what LiveTextBuilder v12 would build
 // (SKU/size detection, presets, stacking, front alignment), and where. The Illustrator
 // batch script reads the resulting manifest and builds the real text.
-import { panelSpan } from './engine.js?v=28';
-import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=28';
+import { panelSpan } from './engine.js?v=31';
+import { FINISHED_PRESETS } from './presets-finished.js?v=31';
+import { PRESETS, BASE_ALIAS, FULL_ALIAS, SIZE_ORDER, LIBRARY } from './livetext-data.js?v=31';
 
 export { LIBRARY };
 export const PT = 72;
 const ZERO_RATIO = 1.24;
 const LIB = Object.fromEntries(LIBRARY.map(l => [l.name, l]));
+// presets measured from finished production files win over the v12 table (and its cut aliases)
+for (const [sku, sizes] of Object.entries(FINISHED_PRESETS)) PRESETS[sku] = { ...(PRESETS[sku] || {}), ...sizes };
 const SKU_LIST = Object.keys(PRESETS).sort();
 
 // ------------------------------------------------------------ detection (port of v12 detect())
@@ -278,7 +281,7 @@ export function fileSpec(f, ls) {
       }
       from = "vendor's text position";
     } else if (p) {
-      x = p.x; top = p.top; from = 'SKU preset';
+      x = p.x; top = p.top; from = p.from ? `SKU preset (${p.from})` : 'SKU preset';
     } else {
       if (!det?.noPreset) problems.push('No preset for this file, so the back can only go where the vendor\'s text was.');
     }
@@ -306,7 +309,13 @@ export function fileSpec(f, ls) {
       }
       frontAuto = a;
     }
-    if (roles.front) {
+    if (p && p.front && p.front.exact && ls.backPlacement !== 'vendor') {
+      // measured from finished files: the front number goes exactly where production put it
+      const f0 = p.front;
+      if (ls.front.align === 'auto') { a = 'center'; frontAuto = a; }
+      const gr = f0.rot === 180 ? f0.l : f0.r, gl = f0.rot === 180 ? f0.r : f0.l;
+      front = { x: a === 'right' ? gr : a === 'left' ? gl : f0.c, top: f0.top, rot: f0.rot, from: `SKU preset (${p.from || 'finished files'})` };
+    } else if (roles.front) {
       const v = visBox(roles.front);
       const gr = rot === 180 ? v[0] : v[2], gl = rot === 180 ? v[2] : v[0];
       const x = panelC != null ? panelC : toIn.x(a === 'right' ? gr : a === 'left' ? gl : (v[0] + v[2]) / 2);

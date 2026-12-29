@@ -1,9 +1,9 @@
-import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot } from './engine.js?v=28';
-import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=28';
-import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=28';
-import { fileSpec } from './livetext.js?v=28';
-import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=28';
-import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=28';
+import { analyzePDF, buildCleanPDF, normalizeText, isPlaceholder, isVendorLabel, colourMap, bestEmptySpot, textLogoGeom } from './engine.js?v=31';
+import { REF, designColors, refEntry, refProblems, drawRef, renderRefPanel, renderLogosPanel } from './extras.js?v=31';
+import { initOCR, ocrCandidate, thumbnail, coreCount } from './ocr.js?v=31';
+import { fileSpec } from './livetext.js?v=31';
+import { assignRoles, propagate, ROLE_LABEL } from './roles.js?v=31';
+import { newSettings, renderLivePanel, paintLivePreview, loadLocalFonts, resetDefaults } from './livepanel.js?v=31';
 import * as pdfjsLib from '../vendor/pdfjs/pdf.min.mjs';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.mjs', import.meta.url).href;
@@ -251,11 +251,8 @@ function sepFor(f) {
 function sepBoxes(f) {
   if (!f.sep) return [];
   const out = f.sep.art.map(id => f.analysis.logos[id].box);
-  for (const ids of f.sep.text) {
-    let b = null;
-    for (const id of ids) { const p = f.analysis.candidates[id].pageBox; b = b ? [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[2]), Math.max(b[3], p[3])] : p.slice(); }
-    out.push(b);
-  }
+  // lettering logos: the box of their new form (what Illustrator clips them to)
+  for (const ids of f.sep.text) out.push(textLogoGeom(f.analysis, ids).pageBox);
   return out;
 }
 
@@ -684,7 +681,9 @@ async function download() {
     const e = text ? { ...text } : { mkBack: false, mkFront: false, sku: f.lt?.det?.sku || '', size: f.size || '' };
     e.artboard = e.artboard || { w: +((mb[2] - mb[0]) / 72).toFixed(3), h: +((mb[3] - mb[1]) / 72).toFixed(3) };
     if (ref) e.ref = ref;
-    if (boxes.length) e.logos = { count: boxes.length, boxes };
+    // kinds: 'art' (placed artwork, keeps its own clip) or 'text' (lettering: the script drops the
+    // clipping rectangle Illustrator makes from the box, which clips nothing)
+    if (boxes.length) e.logos = { count: boxes.length, boxes, kinds: [...f.sep.art.map(() => 'art'), ...f.sep.text.map(() => 'text')] };
     entries.push({ path: f.path.slice(base.length), ...e });
   }
   if (entries.length) {

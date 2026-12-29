@@ -502,10 +502,39 @@ function findOutlines(run, shapes) {
       const d = Math.max(...[0, 1, 2, 3].map(k => Math.abs(s.bbox[k] - g.bbox[k])));
       if (d < 0.15 * gh && d < bestD) { best = s; bestD = d; }
     }
-    if (!best) return [];
+    if (!best) return chunkedOutlines(run, shapes);
     used.add(best.idx); per.push(best);
   }
   return per;
+}
+
+// Outline in chunks: a few strokes, each around a stretch of neighbouring letters (e.g. one
+// around "W" and one around "AXPOOL"). Every letter must sit inside exactly one stroke, each
+// stroke must fit its letters, and all share one color and weight.
+function chunkedOutlines(run, shapes) {
+  if (run.length < 3) return [];
+  const h = Math.max(...run.map(H)) || 1, tol = 0.15 * h;
+  const first = Math.min(...run.map(s => s.idx));
+  const pool = shapes.filter(s => STROKE_OPS.has(s.op) && !s.clip && s.idx < first && first - s.idx < 60 * run.length);
+  const inside = (g, s) => g.bbox[0] >= s.bbox[0] - tol && g.bbox[1] >= s.bbox[1] - tol && g.bbox[2] <= s.bbox[2] + tol && g.bbox[3] <= s.bbox[3] + tol;
+  const groups = new Map();
+  for (const g of run) {
+    const hits = pool.filter(s => inside(g, s));
+    if (!hits.length) return [];
+    // the tightest stroke around this letter (the closest one before the letters if tied)
+    hits.sort((a, b) => ((a.bbox[2] - a.bbox[0]) - (b.bbox[2] - b.bbox[0])) || (b.idx - a.idx));
+    const s = hits[0];
+    if (!groups.has(s)) groups.set(s, []);
+    groups.get(s).push(g);
+  }
+  const strokes = [...groups.keys()];
+  if (strokes.length < 2 || strokes.length >= run.length) return [];
+  for (const [s, gs] of groups) {
+    const ub = unionBox(gs), sub = gs.reduce((a, g) => a + g.nsub, 0);
+    if (![0, 1, 2, 3].every(k => Math.abs(s.bbox[k] - ub[k]) < tol) || Math.abs(s.nsub - sub) > 2) return [];
+    if (s.stroke !== strokes[0].stroke || Math.abs(s.lwPt - strokes[0].lwPt) > 0.01 * strokes[0].lwPt + 1e-6) return [];
+  }
+  return strokes.sort((a, b) => a.idx - b.idx);
 }
 
 // Outline drawn as a filled shape behind the letters (an offset ring, either one per letter or one
@@ -945,7 +974,7 @@ export async function buildCleanPDF(analysis, removeIds, sep = null) {
       // the path itself, in the coordinates the cm above sets up (undo m: the path bytes are in pre-cm units)
       chunks.push(st.data.subarray(s.rangeStart, s.rangeEnd), enc.encode(' Q\n'));
     }
-    const pad = 0.25 * Math.max(bb[2] - bb[0], bb[3] - bb[1]);
+    const pad = textLogoGeom(analysis, ids).pad;
     const srcDict = st.obj.dict && st.obj.dict.get('Resources');
     const resRef = srcDict != null ? srcDict : (page.dict.get('Resources') || page.resources);
     const d = new Map([['Type', new Name('XObject')], ['Subtype', new Name('Form')],
@@ -1126,6 +1155,25 @@ export function colourMap(analysis, ppi, makeCanvas) {
     if (px[p + 3] === 255 && px[p + 2] === 77) { const id = (px[p] - 1) + (px[p + 1] - 1) * 250; if (id >= 0 && id < keys.length) counts[id]++; }
   }
   return { W, H: Hh, ppi, keys, info, counts, occ };
+}
+
+// A lettering logo moved out on its own: its shapes' box (stream units), the margin its form's
+// BBox gets so outlines aren't cut (twice the widest stroke; Illustrator clips to the BBox, so
+// a big margin makes the logo look bigger to the script), and that BBox on the page (points).
+export function textLogoGeom(analysis, ids) {
+  const cs = ids.map(i => analysis.candidates[i]);
+  const st = analysis.streams.get(cs[0].objNum);
+  let bb = null, lw = 0;
+  for (const c of cs)
+    for (const sh of [...c.glyphs, ...(c.outlines || (c.outline ? [c.outline] : [])), ...(c.extra || [])]) {
+      bb = bb ? [Math.min(bb[0], sh.bbox[0]), Math.min(bb[1], sh.bbox[1]), Math.max(bb[2], sh.bbox[2]), Math.max(bb[3], sh.bbox[3])] : sh.bbox.slice();
+      if (/^[SsBb]/.test(sh.op)) lw = Math.max(lw, sh.lwPt || 0);   // stroked (S, s, B, b...)
+    }
+  const pad = 2 * lw + 0.01 * Math.max(bb[2] - bb[0], bb[3] - bb[1]);
+  const m = st.ctm, P = (x, y) => [m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5]];
+  const q = [P(bb[0] - pad, bb[1] - pad), P(bb[2] + pad, bb[1] - pad), P(bb[0] - pad, bb[3] + pad), P(bb[2] + pad, bb[3] + pad)];
+  const xs = q.map(v => v[0]), ys = q.map(v => v[1]);
+  return { bb, pad, pageBox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
 }
 
 // Left/right edges of the garment panel around (xIn, yIn) (inches from the artboard's top-left):
